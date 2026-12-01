@@ -21,6 +21,9 @@ interface ParsedSlide {
   index: number;
   title: string;
   html?: string;
+  backgroundCss?: string;
+  aspectRatio?: string;
+  isPositionedPptx?: boolean;
   text?: string;
   note?: string;
   yElements?: YMapAny[];
@@ -97,42 +100,66 @@ export default function PresentationModal({ file, onClose }: PresentationModalPr
         } else if (ext === "pptx" || ext === "ppt") {
           setFileType("pptx");
           try {
-            const { parseOffice } = await import("officeparser");
-            const parserFile = new File([blob], file.name, { type: cur.mimeType });
-            const doc = await parseOffice(parserFile, { includeRawContent: false });
-            const html = (await doc.to("html")).value;
-            if (cancelled) return;
+            let renderedHandled = false;
+            if (ext === "pptx") {
+              const { renderPptxDocument } = await import("../lib/pptxPreview");
+              const rendered = await renderPptxDocument(blob);
+              if (cancelled) return;
+              if (rendered.slides.length > 0) {
+                const parsed: ParsedSlide[] = rendered.slides.map((s) => ({
+                  index: s.index,
+                  title: s.title,
+                  html: s.innerHtml,
+                  backgroundCss: s.backgroundCss,
+                  aspectRatio: rendered.aspectRatio,
+                  isPositionedPptx: true,
+                  note: s.note,
+                  text: s.text,
+                }));
+                setSlides(parsed);
+                setTotalSlides(parsed.length);
+                setCurrentSlide(0);
+                renderedHandled = true;
+              }
+            }
+            if (!renderedHandled) {
+              const { parseOffice } = await import("officeparser");
+              const parserFile = new File([blob], file.name, { type: cur.mimeType });
+              const doc = await parseOffice(parserFile, { includeRawContent: false });
+              const html = (await doc.to("html")).value;
+              if (cancelled) return;
 
-            const domParser = new DOMParser();
-            const parsedDom = domParser.parseFromString(html, "text/html");
-            const slideElements = Array.from(parsedDom.querySelectorAll("section.slide"));
+              const domParser = new DOMParser();
+              const parsedDom = domParser.parseFromString(html, "text/html");
+              const slideElements = Array.from(parsedDom.querySelectorAll("section.slide"));
 
-            if (slideElements.length > 0) {
-              const parsed: ParsedSlide[] = slideElements.map((el, i) => {
-                const title = el.querySelector("h1, h2, h3, p, span")?.textContent?.trim() || `슬라이드 ${i + 1}`;
-                const noteEl = el.nextElementSibling?.classList.contains("slide-note") ? el.nextElementSibling : null;
-                return {
+              if (slideElements.length > 0) {
+                const parsed: ParsedSlide[] = slideElements.map((el, i) => {
+                  const title = el.querySelector("h1, h2, h3, p, span")?.textContent?.trim() || `슬라이드 ${i + 1}`;
+                  const noteEl = el.nextElementSibling?.classList.contains("slide-note") ? el.nextElementSibling : null;
+                  return {
+                    index: i,
+                    title: title.slice(0, 50),
+                    html: sanitizeBoardHtml(el.innerHTML), // 업로드한 파일에서 온 HTML이므로 앱 출처에 넣기 전에 정리한다
+                    note: noteEl?.textContent?.trim() || "",
+                  };
+                });
+                setSlides(parsed);
+                setTotalSlides(parsed.length);
+                setCurrentSlide(0);
+              } else {
+                // Fallback if no sections
+                const fallbackText = (await doc.to("text")).value || cur.searchText || "";
+                const lines = fallbackText.split("\n\n").filter(Boolean);
+                const parsed: ParsedSlide[] = (lines.length > 0 ? lines : [fallbackText]).map((text, i) => ({
                   index: i,
-                  title: title.slice(0, 50),
-                  html: sanitizeBoardHtml(el.innerHTML), // 업로드한 파일에서 온 HTML이므로 앱 출처에 넣기 전에 정리한다
-                  note: noteEl?.textContent?.trim() || "",
-                };
-              });
-              setSlides(parsed);
-              setTotalSlides(parsed.length);
-              setCurrentSlide(0);
-            } else {
-              // Fallback if no sections
-              const fallbackText = (await doc.to("text")).value || cur.searchText || "";
-              const lines = fallbackText.split("\n\n").filter(Boolean);
-              const parsed: ParsedSlide[] = (lines.length > 0 ? lines : [fallbackText]).map((text, i) => ({
-                index: i,
-                title: text.slice(0, 40) || `슬라이드 ${i + 1}`,
-                text,
-              }));
-              setSlides(parsed);
-              setTotalSlides(parsed.length);
-              setCurrentSlide(0);
+                  title: text.slice(0, 40) || `슬라이드 ${i + 1}`,
+                  text,
+                }));
+                setSlides(parsed);
+                setTotalSlides(parsed.length);
+                setCurrentSlide(0);
+              }
             }
           } catch (officeErr) {
             console.error("PPTX parse error:", officeErr);
@@ -537,19 +564,31 @@ export default function PresentationModal({ file, onClose }: PresentationModalPr
               <div
                 className="overflow-hidden shadow-2xl bg-white text-slate-900 flex flex-col relative transition-all"
                 style={{
-                  aspectRatio: "16/9",
+                  aspectRatio: activeSlide.aspectRatio || "16/9",
                   width: "min(100vw, calc(100vh * 16 / 9))",
                   height: "min(100vh, calc(100vw * 9 / 16))",
+                  background: activeSlide.backgroundCss || "#ffffff",
+                  containerType: activeSlide.isPositionedPptx ? "inline-size" : undefined,
                 }}
               >
                 {activeSlide.html ? (
-                  <div
-                    className="w-full h-full p-8 md:p-14 overflow-y-auto flex flex-col justify-center text-left"
-                    style={{
-                      fontFamily: "var(--font-outfit), sans-serif",
-                    }}
-                    dangerouslySetInnerHTML={{ __html: activeSlide.html }}
-                  />
+                  activeSlide.isPositionedPptx ? (
+                    <div
+                      className="relative w-full h-full overflow-hidden"
+                      style={{
+                        fontFamily: '"Malgun Gothic", "Noto Sans KR", var(--font-outfit), sans-serif',
+                      }}
+                      dangerouslySetInnerHTML={{ __html: activeSlide.html }}
+                    />
+                  ) : (
+                    <div
+                      className="w-full h-full p-8 md:p-14 overflow-y-auto flex flex-col justify-center text-left"
+                      style={{
+                        fontFamily: "var(--font-outfit), sans-serif",
+                      }}
+                      dangerouslySetInnerHTML={{ __html: activeSlide.html }}
+                    />
+                  )
                 ) : (
                   <div className="w-full h-full p-12 flex flex-col justify-center items-center text-center">
                     <h2 className="text-2xl md:text-4xl font-800 text-slate-800 mb-6">

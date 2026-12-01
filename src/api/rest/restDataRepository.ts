@@ -101,7 +101,21 @@ export class RestDataRepository implements DataRepository {
     if (input.baseVersionId !== undefined && input.baseVersionId !== null) form.append("baseVersionId", String(input.baseVersionId));
     if (input.note) form.append("note", input.note);
     form.append("tags", JSON.stringify(input.tags ?? []));
-    if (input.extractedText) { form.append("searchText", input.extractedText.text); form.append("searchStatus", input.extractedText.status); }
+    if (input.extractedText) {
+      // FormData 직렬화 시 \n -> \r\n 변환으로 200,000자를 넘지 않도록 여유분을 두고 자른다.
+      const crlfSafe = input.extractedText.text.replace(/\r\n?/g, "\n");
+      let out = "";
+      let crlfLen = 0;
+      for (let i = 0; i < crlfSafe.length; i++) {
+        const add = crlfSafe[i] === "\n" ? 2 : 1;
+        if (crlfLen + add > 200_000) break;
+        out += crlfSafe[i];
+        crlfLen += add;
+      }
+      const status = out.length < crlfSafe.length && input.extractedText.status === "ready" ? "partial" : input.extractedText.status;
+      form.append("searchText", out);
+      form.append("searchStatus", status);
+    }
     return this.api.request<{ fileId: number; versionId: number; branched: boolean }>(`/projects/${encodeURIComponent(projectId)}/files`, { method: "POST", body: form });
   }
   promoteFileVersion(fileId: number, versionId: number) { return this.api.request<void>(`/workspace/files/${fileId}/versions/${versionId}/promote`, { method: "POST" }); }
