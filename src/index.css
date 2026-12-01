@@ -988,3 +988,24 @@ html, body, #root {
 :root[data-theme="dark"] .gh-body .pl-s, .dark .gh-body .pl-s, :root[data-theme="dark"] .gh-body .pl-pds, .dark .gh-body .pl-pds { color: #86efac; }
 :root[data-theme="dark"] .gh-body .pl-c, .dark .gh-body .pl-c { color: #8b95a7; }
 :root[data-theme="dark"] .gh-body .pl-c1, .dark .gh-body .pl-c1, :root[data-theme="dark"] .gh-body .pl-en, .dark .gh-body .pl-en { color: #67e8f9; }
+
+/* 코드 리뷰(CodeReview): 불러오는 동안 보여 주는 막대(스켈레톤). 글자색을 옅게 섞어 라이트·다크 모두에서 보이게 한다.
+   components 층에 둬서 rounded-full 같은 유틸리티 클래스로 모양을 바꿀 수 있게 한다 */
+@layer components {
+  .cr-skeleton {
+    border-radius: 6px;
+    background: linear-gradient(90deg,
+      color-mix(in srgb, var(--muted-foreground) 14%, transparent) 0%,
+      color-mix(in srgb, var(--muted-foreground) 26%, transparent) 50%,
+      color-mix(in srgb, var(--muted-foreground) 14%, transparent) 100%);
+    background-size: 200% 100%;
+    animation: cr-skeleton-shimmer 1.4s ease-in-out infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cr-skeleton { animation: none; background: color-mix(in srgb, var(--muted-foreground) 18%, transparent); }
+  }
+}
+@keyframes cr-skeleton-shimmer {
+  from { background-position: 100% 0; }
+  to { background-position: -100% 0; }
+}

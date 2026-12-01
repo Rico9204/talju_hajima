@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { dataRepository } from "../api";
 import type { GithubChecks, GithubCompare, GithubDraftComment, GithubMember, GithubPull, GithubPullDetail, GithubPullFile, GithubRepo, GithubReview, GithubReviewComment, GithubReviewInput, GithubStatus } from "../api/types";
 import { useProject } from "../context/ProjectContext";
+import { useSidebarCollapse } from "../context/SidebarCollapseContext";
 import { anchorKey, anchorKeysOf, anchorOf, parsePatch, type DiffLine, type DiffSide } from "../lib/githubDiff";
 import { sanitizeGithubHtml } from "../lib/githubHtml";
 import { applyMention, filterMentionCandidates, mentionQueryAt, suggestionBlock, type MentionCandidate, type MentionQuery } from "../lib/githubMention";
@@ -88,6 +89,7 @@ export default function CodeReview() {
   const [metaKey, setMetaKey] = useState(0); // 계정·저장소 연결이 바뀌었을 때
   const [prKey, setPrKey] = useState(0); // PR 목록·내용을 다시 읽을 때(1분마다·웹훅·리뷰 제출 후)
   const [confirm, confirmDialog] = useConfirm();
+  const sidebar = useSidebarCollapse();
 
   // 깃허브 계정 연결에서 돌아오면 결과를 알리고 주소에서 표시를 지운다.
   // 알림을 눌러 온 ?project=도 프로젝트가 바뀐 뒤에는 지운다(남아 있으면 나중에 프로젝트를 바꿔도 되돌아간다).
@@ -182,6 +184,13 @@ export default function CodeReview() {
           {!reviewing && <p className="text-xs mt-0.5" style={muted}>연결한 깃허브 저장소의 PR을 보고 줄마다 의견을 남겨요. 리뷰는 깃허브에 내 이름으로 올라갑니다.</p>}
         </div>
         <div className="flex items-center gap-2 flex-wrap">
+          {sidebar.available && (
+            <button type="button" onClick={() => sidebar.setCollapsed(!sidebar.collapsed)} aria-pressed={sidebar.collapsed}
+              className={`${buttonClass} hidden md:inline-flex items-center gap-1`} style={buttonStyle}
+              title={sidebar.collapsed ? "왼쪽 메뉴를 다시 보여 줘요" : "왼쪽 메뉴를 잠시 접고 코드를 넓게 봐요"}>
+              {sidebar.collapsed ? "☰ 메뉴 펼치기" : "⇤ 메뉴 접기"}
+            </button>
+          )}
           {status?.enabled && (status.account
             ? <AccountChip login={status.account.login} onDisconnect={() => void disconnect()} />
             : <button type="button" onClick={() => void connect()} className={buttonClass} style={primaryStyle}>깃허브 계정 연결</button>)}
@@ -193,7 +202,7 @@ export default function CodeReview() {
       {error && <Banner tone="error" text={error} onClose={() => setError("")} />}
 
       {status === null ? (
-        <p className="text-sm py-10 text-center" style={muted}>불러오는 중…</p>
+        <OverviewSkeleton />
       ) : !status.enabled ? (
         <div className="p-8 text-center text-sm" style={{ ...cardStyle, ...muted }}>이 서버에는 깃허브 연동이 설정되어 있지 않습니다. 관리자에게 문의해 주세요.</div>
       ) : reviewing ? (
@@ -350,7 +359,7 @@ function RepoPanel({ repos, selectedId, canManage, hasAccount, installUrl, proje
   return (
     <WindowPanel id="review-repos" title="저장소" style={cardStyle} bodyClassName="p-3" collapsible>
       {confirmDialog}
-      {repos === null ? <p className="text-xs" style={muted}>불러오는 중…</p> : (
+      {repos === null ? <RepoListSkeleton /> : (
         <ul className="flex flex-col gap-1">
           {repos.map((r) => (
             <li key={r.id} className="flex items-center gap-1">
@@ -427,7 +436,7 @@ function PullList({ projectId, repo, account, refreshKey, onSelect, onConnect }:
       </div>
       {!account && <p className="text-[11px] mb-2" style={muted}>깃허브 계정을 연결하면 내게 요청된 리뷰만 골라 볼 수 있어요. <button type="button" onClick={onConnect} className="underline cursor-pointer">계정 연결</button></p>}
       {failed && <p role="alert" className="text-xs mb-2" style={{ color: "#dc2626" }}>{failed}</p>}
-      {pulls === null ? <p className="text-xs" style={muted}>불러오는 중…</p> : shown.length === 0 ? (
+      {pulls === null ? <PullListSkeleton /> : shown.length === 0 ? (
         <p className="text-xs py-6 text-center" style={muted}>
           {filter === "requested" ? "지금 내게 요청된 리뷰가 없어요." : filter === "mine" ? "내가 만든 PR이 없어요." : state === "open" ? "열린 PR이 없어요." : "PR이 없어요."}
         </p>
@@ -462,6 +471,132 @@ function PullList({ projectId, repo, account, refreshKey, onSelect, onConnect }:
         </p>
       )}
     </WindowPanel>
+  );
+}
+
+// ── 불러오는 동안: "불러오는 중…" 글자 대신 실제 화면 모양을 닮은 막대(스켈레톤)를 보여 준다 ──
+// 막대는 화면 읽기 프로그램에서 숨기고, 무엇을 불러오는지 한 줄로 읽어 준다. 움직임 줄이기 설정이면 반짝임을 멈춘다(index.css).
+function Bar({ width, height = 12, className = "" }: { width: number | string; height?: number; className?: string }) {
+  return <span aria-hidden="true" className={`cr-skeleton block shrink-0 ${className}`} style={{ width, height }} />;
+}
+
+function Loading({ label, children, className = "" }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <div role="status" aria-busy="true" className={className}>
+      <span className="sr-only">{label}</span>
+      {children}
+    </div>
+  );
+}
+
+const TITLE_WIDTHS = ["72%", "54%", "81%", "63%", "47%"];
+const META_WIDTHS = ["46%", "38%", "52%", "41%", "35%"];
+
+function PullListSkeleton({ rows = 5 }: { rows?: number }) {
+  return (
+    <Loading label="PR 목록을 불러오는 중">
+      <ul className="flex flex-col">
+        {Array.from({ length: rows }, (_, i) => (
+          <li key={i} className="border-b last:border-b-0 px-2 py-3" style={{ borderColor: "var(--border)" }}>
+            <div className="flex items-center gap-1.5">
+              <Bar width={30} height={16} className="rounded-full" />
+              <Bar width={TITLE_WIDTHS[i % TITLE_WIDTHS.length]} height={14} />
+            </div>
+            <Bar width={META_WIDTHS[i % META_WIDTHS.length]} height={10} className="mt-2" />
+          </li>
+        ))}
+      </ul>
+    </Loading>
+  );
+}
+
+function RepoListSkeleton() {
+  return (
+    <Loading label="저장소를 불러오는 중" className="flex flex-col gap-2.5 px-2 py-1.5">
+      {["78%", "62%", "70%"].map((w, i) => <Bar key={i} width={w} />)}
+    </Loading>
+  );
+}
+
+// 처음 열 때(깃허브 연동 상태 확인): 저장소 목록 + PR 목록 배치를 그대로 흉내 낸다
+function OverviewSkeleton() {
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <div className="lg:col-span-4 xl:col-span-3 min-w-0 p-3" style={cardStyle}>
+        <Bar width={56} height={14} className="mb-3 mx-2" />
+        <RepoListSkeleton />
+      </div>
+      <div className="lg:col-span-8 xl:col-span-9 min-w-0 p-3" style={cardStyle}>
+        <div className="flex gap-1.5 mb-3 px-2">
+          {[44, 92, 76].map((w, i) => <Bar key={i} width={w} height={22} className="rounded-full" />)}
+        </div>
+        <PullListSkeleton rows={4} />
+      </div>
+    </div>
+  );
+}
+
+const CODE_WIDTHS = ["58%", "74%", "41%", "66%", "83%", "37%", "69%", "52%"];
+
+// PR 하나를 열 때: 변경 파일 목록, PR 제목·정보, 본문, 파일별 diff 모양
+function PullDetailSkeleton() {
+  return (
+    <Loading label="PR 내용을 불러오는 중" className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <div className="hidden lg:block lg:col-span-3 p-3" style={cardStyle}>
+        <Bar width="60%" height={14} className="mb-3" />
+        <div className="flex flex-col gap-3">
+          {["70%", "55%", "82%", "48%", "64%"].map((w, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <Bar width={12} height={12} className="rounded-sm" />
+              <div className="flex-1 min-w-0 flex flex-col gap-1.5">
+                <Bar width={w} height={11} />
+                <Bar width="40%" height={8} />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="lg:col-span-9 min-w-0 flex flex-col gap-3">
+        <div className="p-4" style={cardStyle}>
+          <div className="flex items-center gap-2 mb-3">
+            <Bar width={78} height={26} className="rounded-md" />
+            <span className="flex-1" />
+            <Bar width={96} height={26} className="rounded-md" />
+          </div>
+          <div className="flex items-center gap-2">
+            <Bar width={30} height={18} className="rounded-full" />
+            <Bar width="62%" height={18} />
+          </div>
+          <div className="flex flex-wrap gap-3 mt-2.5">
+            <Bar width={110} height={10} />
+            <Bar width={150} height={10} />
+            <Bar width={90} height={10} />
+          </div>
+          <div className="flex flex-col gap-2 mt-4">
+            <Bar width="92%" height={10} />
+            <Bar width="85%" height={10} />
+            <Bar width="58%" height={10} />
+          </div>
+        </div>
+        {[0, 1].map((file) => (
+          <div key={file} className="overflow-hidden" style={cardStyle}>
+            <div className="flex items-center gap-2 px-3 py-2.5 border-b" style={{ borderColor: "var(--border)" }}>
+              <Bar width={file === 0 ? "38%" : "29%"} height={12} />
+              <span className="flex-1" />
+              <Bar width={48} height={10} />
+            </div>
+            <div className="flex flex-col gap-2 px-3 py-3">
+              {CODE_WIDTHS.slice(0, file === 0 ? 8 : 5).map((w, i) => (
+                <div key={i} className="flex items-center gap-3">
+                  <Bar width={22} height={9} />
+                  <Bar width={w} height={9} />
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </Loading>
   );
 }
 
@@ -733,7 +868,7 @@ function PullView({ projectId, repo, number, refreshKey, account, onBack, onConn
   }, [detail?.comments, plan, since]);
 
   if (failed && !detail) return <div className="p-8 text-center text-sm" style={{ ...cardStyle, color: "#dc2626" }}>{failed} <button type="button" onClick={onBack} className={`${buttonClass} ml-2`} style={buttonStyle}>← PR 목록</button></div>;
-  if (!detail) return <div className="p-8 text-center text-sm" style={{ ...cardStyle, ...muted }}>PR을 불러오는 중…</div>;
+  if (!detail) return <PullDetailSkeleton />;
 
   const { pull } = detail;
   const isOpen = pull.state === "open";

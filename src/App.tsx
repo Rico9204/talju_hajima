@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useRef, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createBrowserRouter, Navigate, Outlet, Route, RouterProvider, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { WorkspaceFocus } from "./components/Workspace";
 import AppChrome from "./components/AppChrome";
@@ -9,6 +9,7 @@ import ConfirmEmail from "./components/ConfirmEmail";
 import Landing from "./components/Landing";
 import { ProjectProvider, useProject, useProjectManagement } from "./context/ProjectContext";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import { SidebarCollapseContext } from "./context/SidebarCollapseContext";
 import { useAccountBackground } from "./lib/useAccountBackground";
 import ErrorBoundary, { RouteErrorBoundary } from "./components/ErrorBoundary";
 
@@ -75,6 +76,11 @@ function Layout() {
   const pinShell = usePinnedScroll(true);
   const pinRow = usePinnedScroll(true);
   const pinMain = usePinnedScroll(false); // main은 세로 스크롤이 정상 동작이라 가로만 고정
+  // 왼쪽 메뉴 접기: 코드 리뷰 화면에서만 쓸 수 있고, 다른 화면으로 가면 메뉴가 다시 보인다(돌아오면 접은 상태를 기억).
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const collapseAvailable = currentPage === "workspace" && new URLSearchParams(location.search).get("view") === "review";
+  const collapsed = collapseAvailable && sidebarCollapsed;
+  const sidebarCollapse = useMemo(() => ({ collapsed, available: collapseAvailable, setCollapsed: setSidebarCollapsed }), [collapsed, collapseAvailable]);
 
   // Non-approved projects (created by a non-admin, awaiting review) are
   // locked to the dashboard page for everyone except an admin.
@@ -105,11 +111,13 @@ function Layout() {
         }}
       />
       <div ref={pinRow} className="relative flex h-full w-full overflow-hidden">
-        <Sidebar currentPage={currentPage} onNavigate={(p) => navigate(`/${p}`)} onHome={() => navigate("/home")} />
+        <Sidebar currentPage={currentPage} onNavigate={(p) => navigate(`/${p}`)} onHome={() => navigate("/home")} desktopCollapsed={collapsed} />
         {/* pt-16 clears the fixed mobile hamburger button (Sidebar.tsx) — moot at md+, where that button is hidden. */}
         <main ref={pinMain} className="flex-1 overflow-y-auto overflow-x-hidden pt-16 md:pt-0">
           <RouteErrorBoundary>
-            <Outlet />
+            <SidebarCollapseContext.Provider value={sidebarCollapse}>
+              <Outlet />
+            </SidebarCollapseContext.Provider>
           </RouteErrorBoundary>
         </main>
       </div>

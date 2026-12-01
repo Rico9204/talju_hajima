@@ -25,7 +25,8 @@ const navItems: { id: Page; label: string; icon: ReactNode }[] = [
 
 const adminNavItem: { id: Page; label: string; icon: ReactNode } = { id: "admin", label: "관리자", icon: <NavIcon id="admin" /> };
 
-export default function Sidebar({ currentPage, onNavigate, onHome }: { currentPage: Page; onNavigate: (p: Page) => void; onHome: () => void }) {
+// desktopCollapsed: 넓은 화면에서 메뉴를 잠시 접는다(코드 리뷰 등). 좁은 화면의 햄버거 메뉴는 그대로.
+export default function Sidebar({ currentPage, onNavigate, onHome, desktopCollapsed = false }: { currentPage: Page; onNavigate: (p: Page) => void; onHome: () => void; desktopCollapsed?: boolean }) {
   const routerNavigate = useNavigate();
   const {
     projects, project, setProjectId, addProject, deleteProject, lookupProject, joinProject, getJoinCode, rotateJoinCode, isLeader, isViceLeader, chatUnreadTotal, unreadMentions, currentMember,
@@ -261,7 +262,7 @@ export default function Sidebar({ currentPage, onNavigate, onHome }: { currentPa
       ☰
     </button>
     <aside
-      className={`${mobileOpen ? "flex" : "hidden"} md:flex flex-col w-full md:w-60 h-full shrink-0 p-4 fixed md:relative inset-0 z-40 overflow-y-auto bg-[var(--background)] md:bg-transparent`}
+      className={`${mobileOpen ? "flex" : "hidden"} ${desktopCollapsed ? "md:hidden" : "md:flex"} flex-col w-full md:w-60 h-full shrink-0 p-4 fixed md:relative inset-0 z-40 overflow-y-auto bg-[var(--background)] md:bg-transparent`}
     >
       <button
         onClick={() => setMobileOpen(false)}

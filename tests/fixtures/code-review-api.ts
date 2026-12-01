@@ -2,9 +2,11 @@ import type { GithubPull, GithubPullDetail, GithubRepo, GithubReviewComment, Git
 
 // 코드 리뷰 미리보기용 가짜 dataRepository(깃허브·서버 없이). 계정 연결 여부는 새로 고침해도 남도록 sessionStorage에 둔다.
 // 주소 옵션: ?off=1 (서버에 깃허브 설정 없음), ?empty=1 (연결된 저장소 없음), ?member=1 (팀원: 저장소 연결 불가),
-// ?newcommit=1 (PR을 연 지 5초 뒤 새 커밋이 올라온 것처럼). PR #13은 "내가 만든 PR"(계정 my-github로 연결했을 때)
+// ?newcommit=1 (PR을 연 지 5초 뒤 새 커밋이 올라온 것처럼), ?slow=1 (모든 응답이 멈춰 불러오는 중 화면이 계속 보임; slow=pulls·slow=pr은 PR 목록·PR 내용만).
+// PR #13은 "내가 만든 PR"(계정 my-github로 연결했을 때)
 const params = new URLSearchParams(location.search);
-const wait = <T,>(value: T, ms = 250) => new Promise<T>((resolve) => setTimeout(() => resolve(structuredClone(value)), ms));
+const slow = (kind?: string) => params.get("slow") === "1" || (!!kind && params.get("slow") === kind);
+const wait = <T,>(value: T, ms = 250, kind?: string) => new Promise<T>((resolve) => setTimeout(() => resolve(structuredClone(value)), slow(kind) ? 600_000 : ms));
 const fail = (text: string, code?: string) => Promise.reject(Object.assign(new Error(text), { code }));
 const now = Date.now();
 const ago = (min: number) => new Date(now - min * 60_000).toISOString();
@@ -132,11 +134,11 @@ export const dataRepository = {
   },
   unlinkGithubRepo: async (_projectId: string, repoId: number) => { repos = repos.filter((r) => r.id !== repoId); await wait(null); },
   listGithubPulls: (_projectId: string, repoId: number, state: "open" | "closed" | "all") =>
-    wait((pulls[repoId] ?? []).filter((p) => state === "all" || p.state === state)),
+    wait((pulls[repoId] ?? []).filter((p) => state === "all" || p.state === state), 250, "pulls"),
   getGithubPull: (_projectId: string, repoId: number, number: number) => {
     pullReads++;
     const d = detail(repoId, number);
-    return d ? wait(d, 400) : fail("PR을 찾을 수 없습니다.");
+    return d ? wait(d, 400, "pr") : fail("PR을 찾을 수 없습니다.");
   },
   submitGithubReview: async (_projectId: string, _repoId: number, _number: number, input: GithubReviewInput) => {
     if (!account()) return fail("깃허브 계정을 먼저 연결해 주세요.", "github_not_connected");
