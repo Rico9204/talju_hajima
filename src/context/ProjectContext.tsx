@@ -404,11 +404,17 @@ export function ProjectProvider({ children }: { children: ReactNode }) {
 }
 function ProjectDataProvider({ children }: { children: ReactNode }) {
   // 관리자 신청서 화면은 프로젝트가 없어도 열려야 하므로 프로젝트 게이트를 거치지 않는다.
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const { session, signOut } = useAuth();
   const { isAdmin } = useProjectManagement();
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<string | null>(null);
+  // 앱을 쓰는 중에 알림(예: 코드 리뷰)을 눌러 ?project=가 붙은 주소로 오면 그 프로젝트로 바꾼다(내 프로젝트일 때만).
+  // 처음 불러올 때의 ?project=는 아래 목록 불러오기에서 처리한다.
+  useEffect(() => {
+    const requested = new URLSearchParams(search).get("project");
+    if (requested && projects.some((p) => p.id === requested)) setProjectId((cur) => (cur === requested ? cur : requested));
+  }, [search, projects]);
   const evaluationProjectRef = useRef(projectId);
   evaluationProjectRef.current = projectId;
   const [team, setTeam] = useState<TeamData>({ teamLabel: "", teamSub: "", members: [] });

@@ -576,16 +576,28 @@ export interface AccountWithdrawalLists {
   recoveries: AccountWithdrawalRecord[]; // 복구를 신청한 계정(탈퇴 신청 목록에서는 빠진다)
 }
 
-// 전체 알림: 관리자 공지(공지 기간 동안 계속)와 게시판 공지사항(운영자가 쓰면 사용자 전체에게, 최근 30일).
+// 전체 알림: 관리자 공지(공지 기간 동안 계속)와 게시판 공지사항(운영자가 쓰면 사용자 전체에게, 최근 30일),
+// 코드 리뷰 알림(깃허브 웹훅: 리뷰 요청·리뷰·답글·멘션, 깃허브 계정을 연결한 팀원에게, 최근 30일).
+export type AppNotificationKind = "announcement" | "board_notice" | "github";
+export interface GithubNotificationInfo {
+  event: "review_requested" | "review_submitted" | "comment" | "mention";
+  actor: string; // 깃허브 아이디
+  projectId: string;
+  projectName: string;
+  repoId: number;
+  repo: string; // owner/repo
+  prNumber: number;
+}
 export interface AppNotification {
-  kind: "announcement" | "board_notice";
-  refId: number; // 관리자 공지 id 또는 게시글 id
-  title: string;
-  body: string | null; // 관리자 공지만 내용이 있다(게시판 공지는 제목만 알린다)
+  kind: AppNotificationKind;
+  refId: number; // 관리자 공지 id, 게시글 id 또는 코드 리뷰 알림 id
+  title: string; // 코드 리뷰 알림은 PR 제목
+  body: string | null; // 관리자 공지 내용, 코드 리뷰 알림은 리뷰·코멘트 요약(게시판 공지는 제목만 알린다)
   startDate: string | null; // 관리자 공지의 기간(YYYY-MM-DD)
   endDate: string | null;
   createdAt: string;
   read: boolean;
+  github?: GithubNotificationInfo | null;
 }
 
 // 접속 감사(운영자 전용): 사용자 목록 → 사용자가 접속한 IP → 그 IP에서 한 활동(업로드·삭제)
@@ -622,3 +634,34 @@ export interface AuditActivity {
   projectName: string | null;
   detail: Record<string, unknown>;
 }
+
+// ── 깃허브 연동(워크스페이스 코드 리뷰). PR·리뷰는 깃허브가 원본이고, 서버가 읽어 온 모양 그대로 ──
+export interface GithubUser { login: string; avatarUrl: string; htmlUrl: string }
+export interface GithubStatus { enabled: boolean; installUrl: string | null; account: { login: string } | null }
+export interface GithubMember { memberId: string; name: string; avatar: string; avatarUrl: string | null; login: string | null }
+export interface GithubRepo { id: number; owner: string; repo: string; fullName: string; htmlUrl: string; createdAt: string }
+export interface GithubPull {
+  number: number; title: string; state: "open" | "closed"; draft: boolean; merged: boolean; user: GithubUser | null;
+  createdAt: string; updatedAt: string; htmlUrl: string; headRef: string; baseRef: string; requestedReviewers: string[];
+}
+export interface GithubPullFile { filename: string; previousFilename: string | null; status: string; additions: number; deletions: number; patch: string | null; htmlUrl: string | null }
+export interface GithubReviewComment {
+  id: number; path: string; line: number | null; side: "LEFT" | "RIGHT"; startLine: number | null; originalLine: number | null;
+  body: string; bodyHtml?: string | null; user: GithubUser | null; createdAt: string; inReplyToId: number | null; htmlUrl: string; reviewId: number | null;
+  thread?: { id: string; resolved: boolean; resolvedBy: string | null } | null; // 대화의 첫 코멘트에만(해결 여부를 못 읽으면 null)
+}
+export interface GithubReview { id: number; state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED"; body: string; bodyHtml?: string | null; commitId?: string | null; user: GithubUser | null; submittedAt: string | null; htmlUrl: string }
+// 두 커밋 사이 바뀐 내용(재리뷰: 내 지난 리뷰 커밋 → 지금). status "diverged"는 그 사이 기록이 바뀐 것(강제 푸시)
+export interface GithubCompare { base: string; head: string; status: string; commits: { sha: string; message: string; author: string | null }[]; files: GithubPullFile[] }
+export interface GithubPullDetail {
+  pull: GithubPull & { body: string; bodyHtml?: string | null; headSha: string; additions: number; deletions: number; changedFiles: number; commits: number; mergeableState: string | null };
+  files: GithubPullFile[];
+  filesTruncated: boolean;
+  comments: GithubReviewComment[];
+  reviews: GithubReview[];
+  checks?: GithubChecks | null; // 마지막 커밋의 검사(CI). 앱에 읽기 권한이 없거나 검사가 없으면 null
+}
+export interface GithubCheckItem { name: string; url: string | null }
+export interface GithubChecks { state: "success" | "failure" | "pending"; total: number; passed: number; failed: GithubCheckItem[]; pending: GithubCheckItem[] }
+export interface GithubDraftComment { path: string; line: number; side: "LEFT" | "RIGHT"; startLine?: number; body: string }
+export interface GithubReviewInput { event: "COMMENT" | "APPROVE" | "REQUEST_CHANGES"; body: string; commitId: string; comments: GithubDraftComment[] }

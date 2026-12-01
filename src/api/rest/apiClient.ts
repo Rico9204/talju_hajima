@@ -10,7 +10,8 @@ export class ApiClient {
     const response = await this.send(path, init);
     if (response.status === 204) return undefined as T;
     const body = await response.json().catch(() => null);
-    if (!response.ok) throw new Error(body?.message || `요청을 처리하지 못했습니다(HTTP ${response.status}).`);
+    // 서버가 상황별 안내용 code(예: github_not_connected)를 주면 함께 넘긴다.
+    if (!response.ok) throw Object.assign(new Error(body?.message || `요청을 처리하지 못했습니다(HTTP ${response.status}).`), { code: typeof body?.code === "string" ? body.code : undefined, status: response.status });
     return body as T;
   }
 

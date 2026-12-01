@@ -20,6 +20,7 @@ const TeamView = lazy(() => import("./components/TeamView"));
 const TaskBoard = lazy(() => import("./components/TaskBoard"));
 const PeerEvaluation = lazy(() => import("./components/PeerEvaluation"));
 const Workspace = lazy(() => import("./components/Workspace"));
+const CodeReview = lazy(() => import("./components/CodeReview"));
 const TeamChat = lazy(() => import("./components/TeamChat"));
 const Schedule = lazy(() => import("./components/Schedule"));
 const AdminPanel = lazy(() => import("./components/AdminPanel"));
@@ -160,6 +161,16 @@ function TaskBoardRoute() {
 
 function WorkspaceRoute() {
   const { folderId, fileId } = useParams();
+  const [searchParams] = useSearchParams();
+  // /workspace?view=review: 깃허브 PR 코드 리뷰 화면
+  const { project, projects } = useProject();
+  if (fileId === undefined && searchParams.get("view") === "review") {
+    // 다른 프로젝트의 리뷰 알림을 누르면 ProjectContext가 ?project=로 프로젝트를 바꾼다. 바뀌기 전 프로젝트로 그리면
+    // 그 프로젝트에 없는 저장소라며 선택이 풀리므로 기다린다. 프로젝트마다 화면 상태를 새로 시작한다(key).
+    const wanted = searchParams.get("project");
+    if (wanted && wanted !== project.id && projects.some((p) => p.id === wanted)) return <PageLoading />;
+    return <CodeReview key={project.id} />;
+  }
   const focusFile: WorkspaceFocus | null =
     fileId !== undefined
       ? { fileId: Number(fileId), folderId: folderId && folderId !== "none" ? Number(folderId) : null }

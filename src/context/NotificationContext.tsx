@@ -4,6 +4,7 @@ import { dataRepository } from "../api";
 import type { AppNotification } from "../api/types";
 import { useAuth } from "./AuthContext";
 import { notifyIfAway } from "../lib/browserNotifications";
+import { githubHeadline, githubNotificationPath, isGithubNotification } from "../lib/githubNotifications";
 import { applyAnnouncementsRead, onAnnouncementRead, refreshAnnouncements } from "../lib/announcementsStore";
 
 // 전체 알림(관리자 공지 + 게시판 공지사항)의 공통 상태. 알림 종(NotificationBell)과 상단 배너(NoticeBanner)가 함께 쓴다.
@@ -39,6 +40,11 @@ export default function NotificationProvider({ children }: { children: ReactNode
       if (known.current) {
         for (const n of list) {
           if (!n.read && !known.current.has(keyOf(n))) {
+            if (isGithubNotification(n)) {
+              const info = n.github;
+              notifyIfAway(`🔀 ${githubHeadline(info)}`, `#${info.prNumber} ${n.title}`, () => navigate(githubNotificationPath(info)));
+              continue;
+            }
             notifyIfAway(n.kind === "announcement" ? "📢 관리자 공지" : "📋 공지사항", n.title, () => { if (n.kind === "board_notice") navigate(BOARD_NOTICE_PATH); });
           }
         }

@@ -5,13 +5,14 @@ import { TODAY_SQL } from "./actor.js";
 import { AuthGuard, UserId } from "./auth.js";
 import { Db, selectJson } from "./db.js";
 
-// 전체 알림 목록: 관리자 공지(공지 기간 동안 계속)와 게시판 공지사항(최근 30일)을 한 목록으로.
+// 전체 알림 목록: 관리자 공지(공지 기간 동안 계속)와 게시판 공지사항(최근 30일), 코드 리뷰 알림(최근 30일)을 한 목록으로.
 // 관리자 공지는 "다시 보지 않기"로 팝업을 숨겨도 기간 동안 여기에 남는다. 읽음은 사용자별: 관리자 공지는 announcement_reads("확인했어요"와 같은 기록), 게시판 공지사항은 notification_reads.
 // 게시판 공지사항은 관리자만 쓸 수 있고(DB 권한 규칙), 쓰는 순간 접속 중인 모두에게 알림이 간다(board.ts → RealtimeHub).
 export const BOARD_NOTICE_DAYS = 30;
+export const GITHUB_NOTICE_DAYS = 30; // 코드 리뷰 알림(깃허브 웹훅 → github_notifications)은 최근 30일만 보여 준다
 
 class ReadItemDto {
-  @IsIn(["announcement", "board_notice"]) kind!: "announcement" | "board_notice";
+  @IsIn(["announcement", "board_notice", "github"]) kind!: "announcement" | "board_notice" | "github";
   @IsInt() refId!: number;
 }
 
@@ -41,12 +42,27 @@ export class NotificationsController {
          where p.category = 'notice' and p.created_at > now() - make_interval(days => ${BOARD_NOTICE_DAYS}))
         order by created_at desc
         limit 60`);
-      return {
-        items: rows.map((r) => ({
+      // 코드 리뷰 알림: 본인 것만(DB 권한 규칙: 그 프로젝트 팀원일 때만 보인다). 누르면 그 PR의 리뷰 화면으로 간다.
+      const github = await selectJson(query, `
+        select n.id, n.project_id, p.name as project_name, n.repo_id, r.owner || '/' || r.repo as repo, n.pr_number, n.event, n.actor_login,
+               n.title, n.detail, n.created_at, (n.read_at is not null) as read
+        from public.github_notifications n
+        join public.project_github_repos r on r.id = n.repo_id
+        join public.projects p on p.id = n.project_id
+        where n.user_id = auth.uid() and n.created_at > now() - make_interval(days => ${GITHUB_NOTICE_DAYS})
+        order by n.created_at desc
+        limit 60`);
+      const items = [
+        ...rows.map((r) => ({
           kind: r.kind, refId: Number(r.ref_id), title: r.title, body: r.body ?? null,
-          startDate: r.start_date ?? null, endDate: r.end_date ?? null, createdAt: r.created_at, read: r.read === true,
+          startDate: r.start_date ?? null, endDate: r.end_date ?? null, createdAt: r.created_at, read: r.read === true, github: null,
         })),
-      };
+        ...github.map((g) => ({
+          kind: "github", refId: Number(g.id), title: g.title, body: g.detail ?? null, startDate: null, endDate: null, createdAt: g.created_at, read: g.read === true,
+          github: { event: g.event, actor: g.actor_login, projectId: g.project_id, projectName: g.project_name, repoId: Number(g.repo_id), repo: g.repo, prNumber: Number(g.pr_number) },
+        })),
+      ].sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()).slice(0, 80);
+      return { items };
     });
   }
 

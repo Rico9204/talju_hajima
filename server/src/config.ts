@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 // 환경변수 검사. 필수 값이 빠지거나 약하면 서버가 아예 뜨지 않는다 — 기본 비밀키·전체 허용 CORS로 조용히 도는 일이 없도록.
 export interface ServerConfig {
   port: number;
@@ -29,6 +31,34 @@ export interface ServerConfig {
   onlyoffice?: { url: string; jwtSecret: string; callbackBaseUrl: string };
   // C·C++·Java 코드 실행(일회용 Docker 컨테이너). CODE_RUNNER=docker 일 때만 켜진다(기본은 꺼짐).
   codeRunner: { enabled: boolean; images: { c?: string; cpp?: string; java?: string } };
+  // 깃허브 연동(워크스페이스 코드 리뷰). GITHUB_APP_ID가 있으면 나머지 값도 모두 있어야 한다. 없으면 기능이 꺼진다.
+  github?: GithubSettings;
+}
+
+export interface GithubSettings {
+  appId: string;
+  appSlug: string; // 설치 주소 https://github.com/apps/<slug>/installations/new
+  clientId: string;
+  clientSecret: string;
+  privateKey: string; // 깃허브 앱의 개인 키(PEM)
+  webhookSecret?: string; // 없으면 웹훅을 받지 않는다(화면은 1분마다 다시 읽는다)
+  tokenKey: Buffer; // 사용자 토큰 암호화 키(32바이트)
+}
+
+function loadGithub(env: NodeJS.ProcessEnv): GithubSettings | undefined {
+  const appId = env.GITHUB_APP_ID?.trim();
+  if (!appId) return undefined;
+  const keyPath = env.GITHUB_PRIVATE_KEY_PATH?.trim();
+  const privateKey = keyPath ? readFileSync(keyPath, "utf8") : env.GITHUB_PRIVATE_KEY?.replace(/\\n/g, "\n").trim();
+  const settings = {
+    appId, appSlug: env.GITHUB_APP_SLUG?.trim(), clientId: env.GITHUB_CLIENT_ID?.trim(), clientSecret: env.GITHUB_CLIENT_SECRET?.trim(), privateKey,
+  };
+  const missing = Object.entries({ GITHUB_APP_SLUG: settings.appSlug, GITHUB_CLIENT_ID: settings.clientId, GITHUB_CLIENT_SECRET: settings.clientSecret, "GITHUB_PRIVATE_KEY_PATH 또는 GITHUB_PRIVATE_KEY": privateKey, GITHUB_TOKEN_KEY: env.GITHUB_TOKEN_KEY?.trim() })
+    .filter(([, value]) => !value).map(([key]) => key);
+  if (missing.length > 0) throw new Error(`깃허브 연동에 필요한 환경변수가 없습니다: ${missing.join(", ")}`);
+  const tokenKey = Buffer.from(env.GITHUB_TOKEN_KEY!.trim(), "base64");
+  if (tokenKey.length !== 32) throw new Error("GITHUB_TOKEN_KEY는 32바이트를 base64로 적은 값이어야 합니다(예: node -e \"console.log(require('crypto').randomBytes(32).toString('base64'))\").");
+  return { appId, appSlug: settings.appSlug!, clientId: settings.clientId!, clientSecret: settings.clientSecret!, privateKey: privateKey!, webhookSecret: env.GITHUB_WEBHOOK_SECRET?.trim() || undefined, tokenKey };
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
@@ -74,6 +104,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
       callbackBaseUrl: (env.ONLYOFFICE_CALLBACK_BASE_URL?.trim() || env.PUBLIC_BASE_URL || `http://localhost:${port}`).replace(/\/+$/, ""),
     } : undefined,
     codeRunner: { enabled: env.CODE_RUNNER?.trim().toLowerCase() === "docker", images: { c: env.CODE_RUNNER_IMAGE_C?.trim() || undefined, cpp: env.CODE_RUNNER_IMAGE_CPP?.trim() || undefined, java: env.CODE_RUNNER_IMAGE_JAVA?.trim() || undefined } },
+    github: loadGithub(env),
     vapid: vapidPublic && vapidPrivate ? { publicKey: vapidPublic, privateKey: vapidPrivate, subject: env.VAPID_SUBJECT?.trim() || "mailto:admin@example.com" } : undefined,
   };
 }

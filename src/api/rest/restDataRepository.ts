@@ -135,7 +135,7 @@ export class RestDataRepository implements DataRepository {
   markAnnouncementRead(id: number) { return this.api.request<void>(`/announcements/${id}/read`, { method: "POST" }); }
   subscribeToAnnouncements(onChange: () => void) { return this.realtime.subscribe("announcements", (message) => { if (message.type === "change" || message.type === "joined") onChange(); }); }
   async listNotifications() { return (await this.api.request<{ items: import("../types").AppNotification[] }>("/notifications")).items; }
-  markNotificationsRead(items: { kind: "announcement" | "board_notice"; refId: number }[]) { return this.api.request<void>("/notifications/read", { method: "POST", body: JSON.stringify({ items }) }); }
+  markNotificationsRead(items: { kind: import("../types").AppNotificationKind; refId: number }[]) { return this.api.request<void>("/notifications/read", { method: "POST", body: JSON.stringify({ items }) }); }
   listAuditUsers(query: string, offset: number) { return this.api.request<{ items: import("../types").AuditUser[]; hasMore: boolean }>(`/admin/audit/users?q=${encodeURIComponent(query)}&offset=${offset}`); }
   listAuditIps(userId: string) { return this.api.request<import("../types").AuditIp[]>(`/admin/audit/users/${encodeURIComponent(userId)}/ips`); }
   listAuditActivities(userId: string, ip: string, before?: number) { return this.api.request<{ items: import("../types").AuditActivity[]; nextBefore: number | null }>(`/admin/audit/users/${encodeURIComponent(userId)}/activities?ip=${encodeURIComponent(ip)}${before ? `&before=${before}` : ""}`); }
@@ -200,4 +200,21 @@ export class RestDataRepository implements DataRepository {
     return () => { this.presenceTracks.delete(projectId); unsubscribe(); };
   }
   updatePresenceStatus(projectId: string, _memberId: string, status: "active" | "idle") { this.presenceTracks.get(projectId)?.(status); return Promise.resolve(); }
+
+  // ── 깃허브 연동(워크스페이스 코드 리뷰) ──
+  getGithubStatus() { return this.api.request<import("../types").GithubStatus>("/github/status"); }
+  async startGithubConnect(returnTo: string) { return (await this.api.request<{ url: string }>("/github/connect", { method: "POST", body: JSON.stringify({ returnTo }) })).url; }
+  disconnectGithub() { return this.api.request<void>("/github/account", { method: "DELETE" }); }
+  private githubPath(projectId: string, rest = "") { return `/projects/${encodeURIComponent(projectId)}/github/repos${rest}`; }
+  listGithubMembers(projectId: string) { return this.api.request<import("../types").GithubMember[]>(`/projects/${encodeURIComponent(projectId)}/github/members`); }
+  listGithubRepos(projectId: string) { return this.api.request<import("../types").GithubRepo[]>(this.githubPath(projectId)); }
+  async linkGithubRepo(projectId: string, repo: string) { await this.api.request(this.githubPath(projectId), { method: "POST", body: JSON.stringify({ repo }) }); }
+  unlinkGithubRepo(projectId: string, repoId: number) { return this.api.request<void>(this.githubPath(projectId, `/${repoId}`), { method: "DELETE" }); }
+  listGithubPulls(projectId: string, repoId: number, state: "open" | "closed" | "all") { return this.api.request<import("../types").GithubPull[]>(this.githubPath(projectId, `/${repoId}/pulls?state=${state}`)); }
+  getGithubPull(projectId: string, repoId: number, number: number) { return this.api.request<import("../types").GithubPullDetail>(this.githubPath(projectId, `/${repoId}/pulls/${number}`)); }
+  submitGithubReview(projectId: string, repoId: number, number: number, input: import("../types").GithubReviewInput) { return this.api.request<{ htmlUrl: string }>(this.githubPath(projectId, `/${repoId}/pulls/${number}/reviews`), { method: "POST", body: JSON.stringify(input) }); }
+  compareGithubPull(projectId: string, repoId: number, number: number, base: string) { return this.api.request<import("../types").GithubCompare>(this.githubPath(projectId, `/${repoId}/pulls/${number}/compare?base=${encodeURIComponent(base)}`)); }
+  async resolveGithubThread(projectId: string, repoId: number, number: number, threadId: string, resolved: boolean) { await this.api.request(this.githubPath(projectId, `/${repoId}/pulls/${number}/threads/${encodeURIComponent(threadId)}/resolve`), { method: "POST", body: JSON.stringify({ resolved }) }); }
+  async replyGithubComment(projectId: string, repoId: number, number: number, commentId: number, body: string) { await this.api.request(this.githubPath(projectId, `/${repoId}/pulls/${number}/comments/${commentId}/replies`), { method: "POST", body: JSON.stringify({ body }) }); }
+  subscribeToGithub(projectId: string, onChange: () => void) { return this.realtime.subscribe(`github:${projectId}`, (message) => { if (message.type === "change") onChange(); }); }
 }

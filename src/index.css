@@ -939,3 +939,52 @@ html, body, #root {
   font-weight: normal !important;
   text-shadow: 0.42px 0 0 currentColor, -0.15px 0 0 currentColor;
 }
+
+/* 코드 리뷰(CodeReview) diff 색. 반투명 창 위에서도 보이도록 불투명 색을 쓴다. 글자색 대비는 라이트 4.5:1 이상 */
+:root {
+  --diff-add-bg: #e6f6ea;
+  --diff-add-num: #ccecd5;
+  --diff-add-fg: #15803d;
+  --diff-del-bg: #fdecec;
+  --diff-del-num: #f8d3d3;
+  --diff-del-fg: #b91c1c;
+  --diff-hunk-bg: #edf1fa;
+  --diff-select: rgba(74, 116, 181, 0.2);
+}
+:root[data-theme="dark"], .dark {
+  --diff-add-bg: #15291d;
+  --diff-add-num: #1c3a27;
+  --diff-add-fg: #4ade80;
+  --diff-del-bg: #2e1a1c;
+  --diff-del-num: #452326;
+  --diff-del-fg: #f87171;
+  --diff-hunk-bg: #1a2233;
+  --diff-select: rgba(134, 174, 245, 0.25);
+}
+
+/* 코드 리뷰(CodeReview): 깃허브가 그린 본문(마크다운) */
+.gh-body { line-height: 1.6; overflow-wrap: anywhere; }
+.gh-body > :first-child { margin-top: 0; }
+.gh-body > :last-child { margin-bottom: 0; }
+.gh-body p, .gh-body ul, .gh-body ol, .gh-body blockquote, .gh-body pre, .gh-body table { margin: 0.4em 0; }
+.gh-body ul { list-style: disc; padding-left: 1.4em; }
+.gh-body ol { list-style: decimal; padding-left: 1.4em; }
+.gh-body ul.contains-task-list { list-style: none; padding-left: 0.2em; }
+.gh-body h1, .gh-body h2, .gh-body h3, .gh-body h4 { font-weight: 700; margin: 0.6em 0 0.3em; }
+.gh-body h1 { font-size: 1.25em; } .gh-body h2 { font-size: 1.15em; } .gh-body h3, .gh-body h4 { font-size: 1.05em; }
+.gh-body a { color: var(--primary-text); text-decoration: underline; }
+.gh-body code { font-family: var(--font-jetbrains, ui-monospace, monospace); font-size: 0.9em; background: var(--secondary); padding: 0.1em 0.35em; border-radius: 4px; }
+.gh-body pre { background: var(--secondary); padding: 0.6em 0.8em; border-radius: 6px; overflow-x: auto; }
+.gh-body pre code { background: transparent; padding: 0; font-size: 0.85em; }
+.gh-body blockquote { border-left: 3px solid var(--border); padding-left: 0.8em; color: var(--muted-foreground); }
+.gh-body table { border-collapse: collapse; display: block; overflow-x: auto; }
+.gh-body th, .gh-body td { border: 1px solid var(--border); padding: 0.25em 0.6em; }
+.gh-body img { max-width: 100%; border-radius: 4px; }
+.gh-body .user-mention { font-weight: 600; text-decoration: none; }
+/* 깃허브 코드 색(pl-*) 중 자주 쓰는 것만 */
+.gh-body .pl-k { color: #7c3aed; } .gh-body .pl-s, .gh-body .pl-pds { color: #15803d; } .gh-body .pl-c { color: #6b7280; } .gh-body .pl-c1, .gh-body .pl-en { color: #0e7490; }
+.gh-body .blob-code-deletion, .gh-body .pl-md { background: var(--diff-del-bg); } .gh-body .blob-code-addition, .gh-body .pl-mi1 { background: var(--diff-add-bg); }
+:root[data-theme="dark"] .gh-body .pl-k, .dark .gh-body .pl-k { color: #c4b5fd; }
+:root[data-theme="dark"] .gh-body .pl-s, .dark .gh-body .pl-s, :root[data-theme="dark"] .gh-body .pl-pds, .dark .gh-body .pl-pds { color: #86efac; }
+:root[data-theme="dark"] .gh-body .pl-c, .dark .gh-body .pl-c { color: #8b95a7; }
+:root[data-theme="dark"] .gh-body .pl-c1, .dark .gh-body .pl-c1, :root[data-theme="dark"] .gh-body .pl-en, .dark .gh-body .pl-en { color: #67e8f9; }

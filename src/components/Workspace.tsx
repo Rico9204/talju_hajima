@@ -4,6 +4,8 @@ import WorkspaceComments from "./WorkspaceComments";
 import FileUploadDialog from "./FileUploadDialog";
 import { folderSubtree, isCodeFile, latestFileUploadTime, reorderIds, sortFolders, sortWorkspaceFiles, extBadgeLabel, type FileSortOption } from "../lib/workspaceFiles";
 import { lazy, Suspense, useEffect, useLayoutEffect, useState, useRef } from "react";
+import { useNavigate } from "react-router-dom";
+import { useGithubReviewRequests } from "../lib/useGithubReviewRequests";
 import WorkspaceDeleteActions, { WorkspaceCleanupNotice } from "./WorkspaceDeleteActions";
 import FileTagEditor from "./FileTagEditor";
 import FileVersionPanel from "./FileVersionPanel";
@@ -180,6 +182,8 @@ function getFileTypeDescription(f: WorkspaceFile): string {
 export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | null }) {
   const { project, folders, files, addFolder, uploadWorkspaceFile, currentMember, isManager, deleteWorkspaceFile, deleteWorkspaceFolder, markSectionViewed, downloadFileVersion, moveWorkspaceFiles, moveWorkspaceFolder, reorderWorkspaceItems, loading } = useProject();
   const { lineSafeStyle } = useAccountBackground();
+  const navigate = useNavigate();
+  const reviewRequests = useGithubReviewRequests(currentMember ? project.id : null);
   const [currentFolderId, setCurrentFolderId] = useState<number | null>(null);
   const [ask, confirmDialog] = useConfirm();
   const [creatingFolder, setCreatingFolder] = useState(false);
@@ -1499,6 +1503,19 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
             >
               <span>💻 동기화</span>
               {syncCount > 0 && <span className="font-600" style={{ color: "var(--primary-text)" }}>{syncCount}</span>}
+            </button>
+          )}
+
+          {currentMember && (
+            <button
+              type="button"
+              onClick={() => navigate("/workspace?view=review")}
+              title="연결한 깃허브 저장소의 PR을 보고 리뷰해요"
+              className="flex items-center gap-1.5 text-xs font-600 px-2.5 py-1.5 rounded-lg border transition-all cursor-pointer hover:bg-[var(--secondary)]"
+              style={{ borderColor: "var(--border)", color: "var(--foreground)" }}
+            >
+              <span>🔀 코드 리뷰</span>
+              {reviewRequests > 0 && <span className="text-[10px] font-700 min-w-4 h-4 px-1 rounded-full flex items-center justify-center" style={{ background: "#dc2626", color: "#fff" }} title={`내게 요청된 리뷰 ${reviewRequests}개`} aria-label={`내게 요청된 리뷰 ${reviewRequests}개`}>{reviewRequests}</span>}
             </button>
           )}
 

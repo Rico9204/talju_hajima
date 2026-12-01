@@ -67,7 +67,7 @@ pnpm run dev                                          # http://localhost:3000/ap
 | 워크스페이스 | `GET/POST projects/:id/folders` · `DELETE workspace/folders/:id` · `POST workspace/folders/:id/move` · `POST workspace/reorder`(같은 폴더 안 폴더·파일 순서) · `GET projects/:id/files` · `DELETE workspace/files/:id` · `POST workspace/files/:id/move` · `PUT workspace/files/:id/tags` · `POST workspace/files/:id/versions/:vid/promote` · `PUT workspace/files/:id/versions/:vid/pinned` · `PUT workspace/versions/:vid/text` · `POST workspace/files/:id/comments` · `PUT workspace/comments/:id/reaction` · `GET projects/:id/workspace-cleanup` |
 | 과제 | `GET/POST projects/:id/tasks` · `PUT tasks/:id/status` · `PATCH/DELETE tasks/:id` · `PUT tasks/:id/schedule-link` · `POST tasks/:id/checklist` · `PUT checklist/:itemId` · `POST tasks/:id/comments` · `PUT task-comments/:id/reaction` |
 | 일정 | `GET/POST projects/:id/schedule` · `PATCH/DELETE schedule/:id` · `GET me/upcoming-events`(메인 화면: 내 모든 프로젝트의 오늘 이후 일정) · `GET me/schedule-events?from=&to=`(메인 화면 "전체 일정" 달력: 내 모든 프로젝트의 기간 일정, 지난 일정 포함·최대 100일) |
-| 전체 알림 | `GET notifications`(관리자 공지(공지 기간 동안 계속) + 게시판 공지사항(최근 30일)을 한 목록으로, 읽음 표시 포함) · `POST notifications/read`. 운영자(관리자)가 게시판에 공지사항을 쓰면 접속 중인 모두에게 실시간으로 알리고(`announcements` 주제), 웹 푸시가 켜져 있으면 푸시를 켠 모든 사용자에게 제목만 보낸다 |
+| 전체 알림 | `GET notifications`(관리자 공지(공지 기간 동안 계속) + 게시판 공지사항(최근 30일) + 코드 리뷰 알림(최근 30일)을 한 목록으로, 읽음 표시 포함) · `POST notifications/read`. 운영자(관리자)가 게시판에 공지사항을 쓰면 접속 중인 모두에게 실시간으로 알리고(`announcements` 주제), 웹 푸시가 켜져 있으면 푸시를 켠 모든 사용자에게 제목만 보낸다 |
 | 접속 감사 | 운영자만: `GET admin/audit/users?q=&offset=`(사용자 목록) · `GET admin/audit/users/:id/ips`(IP별 처음~마지막 접속) · `GET admin/audit/users/:id/activities?ip=&before=`(IP별 업로드·삭제 내역). 로그인·토큰 갱신(IP)과 업로드·삭제를 `audit_log`에 기록하고 1년 보관(하루 한 번 정리). 계정이 삭제돼도 기록은 남는다. IP는 Vercel 헤더(`TRUST_VERCEL_IP=1`) 또는 터널의 `cf-connecting-ip`를 쓴다 |
 | 코드 실행 | `GET code/status`(켜져 있는지) · `POST code/run`(C·C++·Java를 네트워크 없는 일회용 Docker 컨테이너에서 컴파일·실행, 사용자당 동시 1개·분당 20번·서버 전체 동시 3개, 중지는 `POST code/cancel`. 기본은 꺼짐: `CODE_RUNNER=docker`, 이미지 준비는 docs/code-execution.md) |
 | 계정 탈퇴·복구 | `POST auth/withdraw`(아이디·비밀번호 재입력, 사유는 선택. 참여한 프로젝트가 있거나 운영자면 불가. 신청 즉시 로그인·기존 토큰 차단) · `POST auth/recover-request`(탈퇴 신청한 본인이 아이디·비밀번호로 복구 신청, 신청 후 14일 안에만) · 운영자: `GET admin/account-withdrawals`(유예 중인 탈퇴 신청 목록·복구 신청 목록) · `POST admin/account-withdrawals/:userId/approve`(탈퇴 승인=정보 바로 삭제) · `POST admin/account-recoveries/:userId/approve|reject`. 탈퇴를 신청해도 14일(유예 기간) 동안은 계정 정보를 보관하고 그 안의 계정만 탈퇴 신청 목록에 보인다. 유예 기간이 지나면 서버가 자동으로 삭제하고(시작 때·1시간마다·목록을 열 때), 운영자가 승인하면 바로 삭제한다. 복구를 신청한 계정은 탈퇴 신청 목록에서 복구 신청 목록으로 옮겨 가고 자동 삭제하지 않는다 |
@@ -80,6 +80,7 @@ pnpm run dev                                          # http://localhost:3000/ap
 | 캠퍼스 소식 스크랩 | `GET me/scrapped-notices` · `POST me/scrapped-notices/toggle` (소식 목록은 로그인 없이 쓰는 Vercel 함수 `api/campus-notices.js`, 개발 서버는 `vite.config.ts`) |
 | 오피스 편집 | `GET onlyoffice/status` · `GET workspace/files/:id/onlyoffice`(편집기 설정, 서버 서명) · `GET onlyoffice/raw?token=`·`POST onlyoffice/callback?token=`(문서 서버 전용) · `/onlyoffice/*`(문서 서버 중계, /api 밖) |
 | 웹 푸시 구독 | `POST me/push-subscriptions` · `POST me/push-subscriptions/delete` |
+| 깃허브 코드 리뷰 | `GET projects/:id/github/members`(팀원과 연결한 깃허브 아이디) · `GET …/pulls/:number/compare?base=`(두 커밋 사이 변경: 재리뷰) · `POST …/pulls/:number/threads/:threadId/resolve`(대화 해결·다시 열기, GraphQL) · `GET github/status` · `POST github/connect`(계정 연결 주소) · `GET github/callback`(깃허브가 돌려보냄) · `DELETE github/account` · `GET/POST projects/:id/github/repos`(연결·해제는 팀장·부팀장, 5개까지) · `DELETE projects/:id/github/repos/:repoId` · `GET …/repos/:repoId/pulls?state=` · `GET …/pulls/:number`(변경 파일·코멘트·리뷰) · `POST …/pulls/:number/reviews` · `POST …/pulls/:number/comments/:commentId/replies` · `POST github/webhook`(서명 확인, 실시간 주제 `github:<프로젝트>`로 "바뀌었다"만 알림). 아래 "깃허브 연동" 참고 |
 | 기타 | `GET health` |
 
 파일은 서버 디스크(`STORAGE_DIR`)에 저장한다. 서버를 여러 대로 늘릴 때만 공유 파일 저장소로 바꾸면 된다. 실시간은 `/realtime` WebSocket으로 제공하며, 채팅·읽음·반응·과제·일정·파일·접속 상태·동시 편집을 전달한다.
@@ -106,6 +107,25 @@ DB 트리거(`push_to_members`)는 Supabase에서 pg_net으로 Vercel 함수에 
 
 문서 서버는 원본·저장을 `PUBLIC_BASE_URL`(터널 공개 주소)로 이 서버에 요청한다(다르게 하려면 `ONLYOFFICE_CALLBACK_BASE_URL`).
 자동 저장 중에 새로 연 사람이 같은 세션에 합류하도록 세션 키를 서버 메모리에 둔다(서버를 다시 켜면 새 세션으로 열림, 저장 내용은 모두 버전으로 남음).
+
+## 깃허브 연동(워크스페이스 코드 리뷰, 선택)
+팀장·부팀장이 프로젝트에 깃허브 저장소를 연결하면, 팀원이 워크스페이스의 "🔀 코드 리뷰"(`/workspace?view=review`)에서 PR 변경 내용을 보고 줄마다 코멘트를 달아 리뷰(코멘트·승인·변경 요청)를 올린다.
+PR·리뷰는 DB에 저장하지 않는다(깃허브가 원본). DB에는 연결한 저장소(`project_github_repos`)와 사용자별 깃허브 계정(`github_accounts`, 토큰은 `GITHUB_TOKEN_KEY`로 AES-GCM 암호화)만 둔다(마이그레이션 `2611271400_github_code_review.sql`).
+읽기는 앱 설치 토큰이라 계정을 연결하지 않은 팀원도 볼 수 있고, 리뷰·답글은 각자 연결한 계정 이름으로 올라간다. 저장소를 연결하는 사람의 깃허브 계정이 그 저장소에 접근할 수 있어야 한다.
+
+1. 깃허브 → Settings → Developer settings → GitHub Apps → New GitHub App
+   - Callback URL: `<PUBLIC_BASE_URL>/api/github/callback` (터널 공개 주소). "Expire user authorization tokens" 켜 둔다(서버가 갱신 토큰으로 바꾼다).
+   - Webhook URL: `<PUBLIC_BASE_URL>/api/github/webhook`, Secret = `GITHUB_WEBHOOK_SECRET`. 웹훅을 안 쓰면 Active를 끈다(화면이 1분마다 다시 읽음).
+   - 저장소 권한: Pull requests **읽기·쓰기**(리뷰·답글·대화 해결), Contents 읽기, Metadata 읽기, Checks 읽기·Commit statuses 읽기(검사(CI) 결과 표시, 없으면 표시만 빠짐). 이벤트: Pull request, Pull request review, Pull request review comment, Pull request review thread, Push, Check run, Check suite, Status.
+2. 앱 페이지에서 App ID·Client ID·앱 이름(slug)을 적고, Client secret과 Private key(.pem)를 만든다.
+3. `server/.env`에 `GITHUB_APP_ID`·`GITHUB_APP_SLUG`·`GITHUB_CLIENT_ID`·`GITHUB_CLIENT_SECRET`·`GITHUB_PRIVATE_KEY_PATH`(또는 `GITHUB_PRIVATE_KEY`)·`GITHUB_TOKEN_KEY`(32바이트 base64)를 넣고 서버 재시작. 하나라도 빠지면 서버가 뜨지 않는다.
+4. 연결할 저장소에 앱을 설치한다(`https://github.com/apps/<slug>/installations/new`, 화면의 "앱 설치하기" 링크).
+
+`GITHUB_TOKEN_KEY`를 바꾸면 저장된 사용자 토큰을 풀 수 없으므로 모두 계정을 다시 연결해야 한다.
+
+**알림 종**: 웹훅이 오면 리뷰 요청(요청받은 사람), 리뷰(PR 작성자), 리뷰 대화 답글(PR 작성자·원래 코멘트 작성자), 본문의 @멘션을 알림 종(`GET notifications`의 `kind: "github"`)에 넣는다.
+받는 사람은 그 저장소를 연결한 프로젝트의 팀원 중 깃허브 계정을 연결한 사람이고, 행동한 본인은 빠진다(DB 함수 `add_github_notifications`, 마이그레이션 `2611271600_github_notifications.sql`). 최근 30일만 보이고 60일 지나면 지운다.
+웹훅을 쓰지 않으면 알림도 오지 않는다. PR 본문·리뷰·코멘트는 깃허브가 그린 HTML(`bodyHtml`)도 받아 화면이 허용 목록으로 걸러 그린다.
 
 ## 이메일
 가입 확인과 비밀번호 재설정은 메일러를 통해 처리한다. 개발에서는 콘솔에 링크를 출력하고, 운영에서는 SMTP 설정이 필수다.

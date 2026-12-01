@@ -93,6 +93,19 @@ export class RealtimeHub implements OnModuleDestroy {
     for (const conn of this.subscribers.get(ANNOUNCEMENTS_TOPIC) ?? []) this.send(conn, { type: "change", topic: ANNOUNCEMENTS_TOPIC, event: "CHANGED", data: {} });
   }
 
+  // 채널(예: github:<프로젝트>) 구독자에게 "바뀌었다"만 알린다. 구독 권한은 join 때 DB 함수가 이미 확인했다.
+  notifyChanged(topic: string): void {
+    for (const conn of this.subscribers.get(topic) ?? []) this.send(conn, { type: "change", topic, event: "CHANGED", data: {} });
+  }
+
+  // 그 사용자들의 화면에만 "알림이 바뀌었다"를 보낸다(알림 종이 다시 읽는다). 공지 채널을 같이 쓴다: 내용은 담지 않는다.
+  notifyUsers(userIds: string[]): void {
+    const targets = new Set(userIds);
+    for (const conn of this.subscribers.get(ANNOUNCEMENTS_TOPIC) ?? []) {
+      if (conn.userId && targets.has(conn.userId)) this.send(conn, { type: "change", topic: ANNOUNCEMENTS_TOPIC, event: "CHANGED", data: {} });
+    }
+  }
+
   private send(conn: Conn, message: Record<string, unknown>): void {
     if (conn.ws.readyState === WebSocket.OPEN) conn.ws.send(JSON.stringify(message));
   }

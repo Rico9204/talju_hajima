@@ -163,7 +163,7 @@ export interface DataRepository {
   subscribeToAnnouncements(onChange: () => void): () => void;
   // 전체 알림 목록(관리자 공지 + 게시판 공지사항)과 읽음 표시. 바뀌면 subscribeToAnnouncements로 알려 준다.
   listNotifications(): Promise<import("./types").AppNotification[]>;
-  markNotificationsRead(items: { kind: "announcement" | "board_notice"; refId: number }[]): Promise<void>;
+  markNotificationsRead(items: { kind: import("./types").AppNotificationKind; refId: number }[]): Promise<void>;
   // 운영자: 탈퇴 신청·복구 신청 목록과 처리(탈퇴 승인 = 14일이 지난 계정의 정보 삭제)
   listAccountWithdrawals(): Promise<import("./types").AccountWithdrawalLists>;
   // 운영자: 접속 감사(사용자 목록, 사용자별 IP 요약, IP별 업로드·삭제 내역). 기록은 1년 보관.
@@ -249,4 +249,23 @@ export interface DataRepository {
   fetchCampusNotices(params: { school?: string; category?: string }): Promise<import("../lib/crawler/types").NoticeItem[]>;
   listScrappedNotices(): Promise<import("../lib/crawler/types").ScrappedNotice[]>;
   toggleScrapNotice(notice: import("../lib/crawler/types").NoticeItem): Promise<boolean>;
+
+  // ── 깃허브 연동(워크스페이스 코드 리뷰) ──
+  getGithubStatus(): Promise<import("./types").GithubStatus>;
+  // 깃허브 계정 연결 주소(브라우저를 그 주소로 보낸다). 연결을 마치면 returnTo 화면으로 돌아온다.
+  startGithubConnect(returnTo: string): Promise<string>;
+  disconnectGithub(): Promise<void>;
+  listGithubRepos(projectId: string): Promise<import("./types").GithubRepo[]>;
+  // 팀원과 연결한 깃허브 아이디(없으면 null): @멘션 후보, "아직 연결하지 않은 팀원" 표시
+  listGithubMembers(projectId: string): Promise<import("./types").GithubMember[]>;
+  linkGithubRepo(projectId: string, repo: string): Promise<void>;
+  unlinkGithubRepo(projectId: string, repoId: number): Promise<void>;
+  listGithubPulls(projectId: string, repoId: number, state: "open" | "closed" | "all"): Promise<import("./types").GithubPull[]>;
+  getGithubPull(projectId: string, repoId: number, number: number): Promise<import("./types").GithubPullDetail>;
+  submitGithubReview(projectId: string, repoId: number, number: number, input: import("./types").GithubReviewInput): Promise<{ htmlUrl: string }>;
+  compareGithubPull(projectId: string, repoId: number, number: number, base: string): Promise<import("./types").GithubCompare>;
+  resolveGithubThread(projectId: string, repoId: number, number: number, threadId: string, resolved: boolean): Promise<void>;
+  replyGithubComment(projectId: string, repoId: number, number: number, commentId: number, body: string): Promise<void>;
+  // 저장소 연결·PR·리뷰가 바뀌면(웹훅) 알린다.
+  subscribeToGithub(projectId: string, onChange: () => void): () => void;
 }

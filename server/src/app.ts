@@ -26,6 +26,8 @@ import { RealtimeHub } from "./realtime.js";
 import { FileStore, StorageController, StorageUrls, registerFileRoutes } from "./storage.js";
 import { TasksController } from "./tasks.js";
 import { WorkspaceController } from "./workspace.js";
+import { GithubController, GithubService, registerGithubWebhookBody } from "./github.js";
+import type { GithubSettings } from "./config.js";
 
 export const JSON_LIMIT = "4mb";
 
@@ -49,17 +51,19 @@ export interface AppDeps {
   onlyoffice?: OnlyofficeSettings; // 오피스 편집(문서 서버). 없으면 기능이 꺼진다
   onlyofficeFetch?: typeof fetch; // 테스트에서 문서 서버 대신
   codeRunner?: CodeRunnerSettings; // C·Java 코드 실행(Docker). 없으면 꺼진다
+  github?: GithubSettings; // 깃허브 연동(코드 리뷰). 없으면 꺼진다
+  githubFetch?: typeof fetch; // 테스트에서 깃허브 API 대신
 }
 
 @Module({})
 class AppModule {
-  static register(deps: AppDeps, urls: StorageUrls, tokens: TokenService, hub: RealtimeHub, push: PushSender, office: OnlyofficeService): DynamicModule {
+  static register(deps: AppDeps, urls: StorageUrls, tokens: TokenService, hub: RealtimeHub, push: PushSender, office: OnlyofficeService, github: GithubService): DynamicModule {
     const withdrawn = new WithdrawnAccounts(deps.db);
     const audit = new AuditService(deps.db, new ClientAddress(deps.trustVercelIp)); // 접속·업로드·삭제 감사 기록
     return {
       module: AppModule,
       controllers: [
-        HealthController, AuthController, AccountController, CodeRunController, ProjectsController, AdminController, ChatController, WorkspaceController, AnnouncementsController, NotificationsController, AuditController, TasksController, BoardController, MajorsController, CampusController, PushController, OnlyofficeController,
+        HealthController, AuthController, AccountController, CodeRunController, ProjectsController, AdminController, ChatController, WorkspaceController, AnnouncementsController, NotificationsController, AuditController, TasksController, BoardController, MajorsController, CampusController, PushController, OnlyofficeController, GithubController,
         StorageController,
       ],
       providers: [
@@ -73,6 +77,7 @@ class AppModule {
         { provide: RealtimeHub, useValue: hub }, // app.close() 때 onModuleDestroy로 연결·알림 수신을 정리
         { provide: PushSender, useValue: push },
         { provide: OnlyofficeService, useValue: office },
+        { provide: GithubService, useValue: github },
         { provide: AuthLimits, useValue: deps.authLimits ?? new AuthLimits() },
         { provide: ClientAddress, useValue: new ClientAddress(deps.trustVercelIp) },
         { provide: FileStore, useValue: deps.store },
@@ -94,7 +99,10 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   const hub = new RealtimeHub(deps.db, tokens, deps.corsOrigins);
   const push = new PushSender(deps.db, deps.vapid, deps.pushSend);
   const office = new OnlyofficeService(deps.db, deps.store, deps.onlyoffice, deps.jwtSecret, deps.onlyofficeFetch);
-  const app = await NestFactory.create<NestExpressApplication>(AppModule.register(deps, urls, tokens, hub, push, office), { logger: ["error", "warn", "log"] });
+  const github = new GithubService(deps.db, deps.github, deps.jwtSecret, deps.appUrl, deps.corsOrigins, hub, deps.githubFetch);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.register(deps, urls, tokens, hub, push, office, github), { logger: ["error", "warn", "log"] });
+  // 깃허브 웹훅은 서명 확인에 원래 바이트가 필요해서 JSON 파서보다 먼저 본문을 따로 받는다.
+  registerGithubWebhookBody(app.getHttpAdapter().getInstance());
   // JSON 요청 한도: 기본 100KB는 게시글 본문(10만 자)·문서 검색 텍스트(20만 자, 한글이면 약 600KB)보다 작아 "서버 오류"가 났다.
   // 파일은 JSON이 아니라 multipart(최대 50MB)로 받으므로 여기 한도와 무관하다.
   app.useBodyParser("json", { limit: JSON_LIMIT });

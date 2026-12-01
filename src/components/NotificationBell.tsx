@@ -4,11 +4,17 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { BOARD_NOTICE_PATH, useNotifications } from "../context/NotificationContext";
 import type { AppNotification } from "../api/types";
+import { githubHeadline, githubNotificationPath, isGithubNotification } from "../lib/githubNotifications";
 
 // 화면 오른쪽 위의 전체 알림 종: 관리자 공지(공지 기간 동안 계속 조회 — 팝업을 닫거나 "다시 보지 않기"를 눌러도 남는다)와
 // 게시판 공지사항(운영자가 쓰면 사용자 전체에게)을 한 목록으로 보여 준다. 읽지 않은 것은 점과 숫자로 표시한다.
 const formatDate = (iso: string) => new Date(iso).toLocaleDateString("ko-KR", { month: "2-digit", day: "2-digit" });
 const formatDay = (day: string) => `${day.slice(0, 4)}.${day.slice(5, 7)}.${day.slice(8, 10)}`;
+const kindLabel = (item: AppNotification) => (item.kind === "announcement" ? "관리자 공지" : item.kind === "github" ? "코드 리뷰" : "게시판 공지");
+const kindStyle = (item: AppNotification) =>
+  item.kind === "announcement" ? { background: "#f59e0b22", color: "#b45309" }
+  : item.kind === "github" ? { background: "color-mix(in srgb, var(--primary) 14%, transparent)", color: "var(--primary-text)" }
+  : { background: "var(--muted)", color: "var(--muted-foreground)" };
 
 export default function NotificationBell() {
   const { session } = useAuth();
@@ -29,6 +35,7 @@ export default function NotificationBell() {
   function openItem(item: AppNotification) {
     markRead([item]);
     if (item.kind === "board_notice") { setOpen(false); navigate(BOARD_NOTICE_PATH); return; }
+    if (isGithubNotification(item)) { setOpen(false); navigate(githubNotificationPath(item.github)); return; }
     const key = `${item.kind}:${item.refId}`;
     setExpanded((cur) => (cur === key ? null : key));
   }
@@ -73,12 +80,21 @@ export default function NotificationBell() {
                           <span className="w-2 h-2 rounded-full shrink-0 mt-1.5" style={{ background: item.read ? "transparent" : "var(--primary)" }} aria-label={item.read ? undefined : "안 읽음"} />
                           <span className="flex-1 min-w-0">
                             <span className="flex items-center gap-1.5 mb-0.5">
-                              <span className="text-[10px] font-700 px-1.5 py-0.5 shrink-0" style={{ background: item.kind === "announcement" ? "#f59e0b22" : "var(--muted)", color: item.kind === "announcement" ? "#b45309" : "var(--muted-foreground)", borderRadius: "20px" }}>{item.kind === "announcement" ? "관리자 공지" : "게시판 공지"}</span>
-                              <span className="text-[11px]" style={{ color: "var(--muted-foreground)" }}>
+                              <span className="text-[10px] font-700 px-1.5 py-0.5 shrink-0" style={{ ...kindStyle(item), borderRadius: "20px" }}>{kindLabel(item)}</span>
+                              <span className="text-[11px] truncate" style={{ color: "var(--muted-foreground)" }}>
                                 {item.kind === "announcement" && item.endDate ? `${formatDay(item.endDate)}까지` : formatDate(item.createdAt)}
+                                {isGithubNotification(item) && ` · ${item.github.projectName} · ${item.github.repo.split("/").pop()}`}
                               </span>
                             </span>
-                            <span className="block text-sm font-600 break-words">{item.title}</span>
+                            {isGithubNotification(item) ? (
+                              <>
+                                <span className="block text-sm font-600 break-words">{githubHeadline(item.github)}</span>
+                                <span className="block text-xs break-words mt-0.5" style={{ color: "var(--muted-foreground)" }}>#{item.github.prNumber} {item.title}</span>
+                                {item.body && <span className="block text-xs break-words mt-0.5 line-clamp-2">{item.body}</span>}
+                              </>
+                            ) : (
+                              <span className="block text-sm font-600 break-words">{item.title}</span>
+                            )}
                             {item.kind === "announcement" && isOpen && (
                               <span className="block mt-1.5">
                                 {item.startDate && item.endDate && <span className="block text-[11px] mb-1" style={{ color: "var(--muted-foreground)" }}>공지 기간 {formatDay(item.startDate)} ~ {formatDay(item.endDate)}</span>}
