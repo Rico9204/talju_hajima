@@ -1,14 +1,15 @@
 import { createContext, Fragment, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type Ref } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { dataRepository } from "../api";
-import type { GithubChecks, GithubCompare, GithubDraftComment, GithubMember, GithubPull, GithubPullDetail, GithubPullFile, GithubRepo, GithubReview, GithubReviewComment, GithubReviewInput, GithubStatus } from "../api/types";
+import type { GithubBranches, GithubChecks,GithubCompare, GithubDraftComment, GithubMember, GithubPull, GithubPullDetail, GithubPullFile, GithubRepo, GithubReview, GithubReviewComment, GithubReviewInput, GithubStatus } from "../api/types";
 import { useProject } from "../context/ProjectContext";
 import { useSidebarCollapse } from "../context/SidebarCollapseContext";
-import { anchorKey, anchorKeysOf, anchorOf, parsePatch, type DiffLine, type DiffSide } from "../lib/githubDiff";
+import { anchorKey, anchorKeysOf, anchorOf, diffRows, parsePatch, splitFileLines, type DiffLine, type DiffSide, type GapReveal } from "../lib/githubDiff";
 import { sanitizeGithubHtml } from "../lib/githubHtml";
 import { applyMention, filterMentionCandidates, mentionQueryAt, suggestionBlock, type MentionCandidate, type MentionQuery } from "../lib/githubMention";
 import { isAuthoredBy, isReviewRequestedFrom, mergeStateInfo, summarizeReviews, type MergeTone } from "../lib/githubReview";
 import { useConfirm } from "./ConfirmDialog";
+import GithubMark from "./GithubMark";
 import WindowPanel from "./WindowPanel";
 
 // 워크스페이스 코드 리뷰: 프로젝트에 연결한 깃허브 저장소의 PR을 보고, 줄마다 코멘트를 담아 리뷰를 올린다.
@@ -20,6 +21,7 @@ const POLL_MS = 60_000; // 웹훅이 없어도 1분마다 다시 읽는다
 const AUTO_OPEN_FILE_LINES = 800; // 이보다 긴 파일은 접어 둔다
 const AUTO_OPEN_TOTAL_LINES = 3000; // 펼쳐 둘 줄 수 합계(넘으면 나머지 파일은 접어 둔다)
 const MAX_LINE_COMMENTS = 100; // 서버가 한 번에 받는 줄 코멘트 수
+const EXPAND_STEP = 20; // 주변 코드 펼치기: 한 번에 펼치는 줄 수
 
 type PullState = "open" | "closed" | "all";
 type PullFilter = "all" | "requested" | "mine";
@@ -28,6 +30,7 @@ type ErrorWithCode = Error & { code?: string };
 interface Draft extends GithubDraftComment { id: string }
 interface SavedReview { sha: string | null; body: string; event: ReviewEvent; drafts: Draft[] }
 interface Selection { path: string; side: DiffSide; start: number; end: number; hunk: number }
+type FileContext = { status: "loading" } | { status: "ready"; lines: string[] } | { status: "error"; message: string };
 
 // 둥글기: 앱 기본(--radius 16px)은 줄 간격이 촘촘한 이 화면에서 모서리가 글자에 바짝 붙어 보여서 완만하게 줄인다.
 const RADIUS = "10px";
@@ -178,10 +181,11 @@ export default function CodeReview() {
             파일 워크스페이스 · {project.name}
           </div>
           <h1 className="text-xl md:text-2xl font-700 flex items-center gap-2 flex-wrap">
-            코드 리뷰
+            <GithubMark size={22} />
+            깃허브 연동
             {selectedRepo && <span className="text-sm font-600 font-mono truncate" style={muted}>{selectedRepo.fullName}</span>}
           </h1>
-          {!reviewing && <p className="text-xs mt-0.5" style={muted}>연결한 깃허브 저장소의 PR을 보고 줄마다 의견을 남겨요. 리뷰는 깃허브에 내 이름으로 올라갑니다.</p>}
+          {!reviewing && <p className="text-xs mt-0.5" style={muted}>연결한 깃허브 저장소의 PR을 확인하고 코드 리뷰를 해요. 리뷰는 깃허브에 내 이름으로 올라갑니다.</p>}
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           {sidebar.available && (
@@ -193,7 +197,7 @@ export default function CodeReview() {
           )}
           {status?.enabled && (status.account
             ? <AccountChip login={status.account.login} onDisconnect={() => void disconnect()} />
-            : <button type="button" onClick={() => void connect()} className={buttonClass} style={primaryStyle}>깃허브 계정 연결</button>)}
+            : <button type="button" onClick={() => void connect()} className={`${buttonClass} inline-flex items-center gap-1.5`} style={primaryStyle}><GithubMark size={13} />깃허브 계정 연결</button>)}
           <button type="button" onClick={() => navigate("/workspace")} className={buttonClass} style={buttonStyle}>📁 파일 탐색기</button>
         </div>
       </div>
@@ -217,6 +221,7 @@ export default function CodeReview() {
           onConnect={() => void connect()}
           onAccountError={onAccountError}
           onSubmitted={() => setPrKey((k) => k + 1)}
+          canEditReviewers={!locked}
         />
       ) : repos && repos.length === 0 ? (
         <SetupSteps
@@ -245,7 +250,14 @@ export default function CodeReview() {
           </div>
           <div className="lg:col-span-8 xl:col-span-9 min-w-0">
             {selectedRepo
-              ? <PullList key={selectedRepo.id} projectId={project.id} repo={selectedRepo} account={status.account?.login ?? null} refreshKey={prKey} onSelect={(n) => select(selectedRepo.id, n)} onConnect={() => void connect()} />
+              ? <PullList key={selectedRepo.id} projectId={project.id} repo={selectedRepo} account={status.account?.login ?? null} refreshKey={prKey} canCreate={!locked}
+                  onSelect={(n) => select(selectedRepo.id, n)} onConnect={() => void connect()}
+                  onCreated={(n, reviewerError) => {
+                    setPrKey((k) => k + 1);
+                    if (reviewerError) setError(`PR #${n}을 만들었지만 리뷰어를 지정하지 못했어요: ${reviewerError}`);
+                    else setNotice(`PR #${n}을 만들었어요.`);
+                    select(selectedRepo.id, n);
+                  }} />
               : <div className="p-10 text-center text-sm" style={{ ...cardStyle, ...muted }}>왼쪽에서 저장소를 골라 주세요.</div>}
           </div>
         </div>
@@ -386,7 +398,11 @@ function RepoPanel({ repos, selectedId, canManage, hasAccount, installUrl, proje
   );
 }
 
-function PullList({ projectId, repo, account, refreshKey, onSelect, onConnect }: { projectId: string; repo: GithubRepo; account: string | null; refreshKey: number; onSelect: (n: number) => void; onConnect: () => void }) {
+function PullList({ projectId, repo, account, refreshKey, canCreate, onSelect, onConnect, onCreated }: {
+  projectId: string; repo: GithubRepo; account: string | null; refreshKey: number; canCreate: boolean;
+  onSelect: (n: number) => void; onConnect: () => void; onCreated: (number: number, reviewerError: string | null) => void;
+}) {
+  const [creating, setCreating] = useState(false);
   const [state, setState] = useState<PullState>("open");
   const [filter, setFilter] = useState<PullFilter>("all");
   const [pulls, setPulls] = useState<GithubPull[] | null>(null);
@@ -400,12 +416,13 @@ function PullList({ projectId, repo, account, refreshKey, onSelect, onConnect }:
     return () => { active = false; };
   }, [projectId, repo.id, state, refreshKey]);
 
-  const [unlinked, setUnlinked] = useState<GithubMember[]>([]);
+  const [members, setMembers] = useState<GithubMember[]>([]);
   useEffect(() => {
     let active = true;
-    dataRepository.listGithubMembers(projectId).then((list) => { if (active) setUnlinked(list.filter((m) => !m.login)); }).catch(() => {});
+    dataRepository.listGithubMembers(projectId).then((list) => { if (active) setMembers(list); }).catch(() => {});
     return () => { active = false; };
   }, [projectId, refreshKey]);
+  const unlinked = members.filter((m) => !m.login);
 
   const requestedCount = (pulls ?? []).filter((p) => isReviewRequestedFrom(p, account)).length;
   const mineCount = (pulls ?? []).filter((p) => isAuthoredBy(p, account)).length;
@@ -413,6 +430,16 @@ function PullList({ projectId, repo, account, refreshKey, onSelect, onConnect }:
 
   return (
     <WindowPanel id="review-pulls" title="Pull Request" style={cardStyle} bodyClassName="p-3">
+      {creating && (
+        <NewPullDialog projectId={projectId} repo={repo} account={account} members={members} onConnect={onConnect}
+          onClose={() => setCreating(false)} onCreated={(n, err) => { setCreating(false); onCreated(n, err); }} />
+      )}
+      {canCreate && (
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <p className="text-[11px]" style={muted}>브랜치를 깃허브에 푸시했다면 여기서 바로 PR을 만들 수 있어요.</p>
+          <button type="button" onClick={() => setCreating(true)} className={`${buttonClass} shrink-0`} style={primaryStyle}>+ 새 PR</button>
+        </div>
+      )}
       <div className="flex gap-1 mb-2 flex-wrap items-center" role="tablist" aria-label="PR 상태">
         {(["open", "closed", "all"] as const).map((s) => (
           <button key={s} type="button" role="tab" aria-selected={state === s} onClick={() => { setState(s); setPulls(null); }}
@@ -665,9 +692,193 @@ const eventOptions: { value: ReviewEvent; label: string; detail: string }[] = [
   { value: "REQUEST_CHANGES", label: "변경 요청", detail: "고친 뒤 다시 봐 주세요" },
 ];
 
-function PullView({ projectId, repo, number, refreshKey, account, onBack, onConnect, onAccountError, onSubmitted }: {
+// 리뷰어 추가·빼기(내 깃허브 계정으로). 추가 후보는 깃허브 계정을 연결한 팀원 중 PR 작성자와 이미 요청된 사람을 뺀 사람.
+function ReviewerEditor({ projectId, repoId, number, requested, author, members, onAccountError, onChanged }: {
+  projectId: string; repoId: number; number: number; requested: string[]; author: string | null; members: GithubMember[];
+  onAccountError: (e: unknown) => void; onChanged: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [pick, setPick] = useState("");
+  const lower = (s: string) => s.toLowerCase();
+  const requestedSet = new Set(requested.map(lower));
+  const options = members.filter((m) => m.login && lower(m.login) !== lower(author ?? "") && !requestedSet.has(lower(m.login)));
+  const nameOf = (login: string) => members.find((m) => m.login && lower(m.login) === lower(login))?.name;
+
+  async function change(add: string[], remove: string[]) {
+    setBusy(true);
+    setError("");
+    try {
+      await dataRepository.setGithubReviewers(projectId, repoId, number, add, remove);
+      setPick("");
+      onChanged();
+    } catch (e) {
+      onAccountError(e);
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+      <span className="font-600" style={muted}>리뷰어</span>
+      {requested.length === 0 && <span style={muted}>아직 없어요</span>}
+      {requested.map((login) => (
+        <span key={login} className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full" style={{ background: "var(--secondary)" }}>
+          <span className="font-mono">{login}</span>{nameOf(login) && <span style={muted}>({nameOf(login)})</span>}
+          <button type="button" disabled={busy} onClick={() => void change([], [login])} className="w-4 h-4 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--border)] disabled:opacity-40"
+            aria-label={`${login} 리뷰어에서 빼기`} title="리뷰어에서 빼기">×</button>
+        </span>
+      ))}
+      {options.length > 0 && (
+        <span className="inline-flex items-center gap-1">
+          <select value={pick} onChange={(e) => setPick(e.target.value)} disabled={busy} className="text-[11px] px-1.5 py-0.5 rounded-md border" style={inputStyle} aria-label="추가할 리뷰어">
+            <option value="">팀원 추가…</option>
+            {options.map((m) => <option key={m.memberId} value={m.login!}>{m.name} ({m.login})</option>)}
+          </select>
+          <button type="button" disabled={busy || !pick} onClick={() => void change([pick], [])} className={buttonClass} style={buttonStyle}>{busy ? "바꾸는 중…" : "요청"}</button>
+        </span>
+      )}
+      {error && <span role="alert" style={{ color: "#dc2626" }}>{error}</span>}
+    </div>
+  );
+}
+
+// 새 PR 만들기(내 깃허브 계정으로). 브랜치는 깃허브에 이미 푸시된 것 중에서 고른다.
+function NewPullDialog({ projectId, repo, account, members, onConnect, onClose, onCreated }: {
+  projectId: string; repo: GithubRepo; account: string | null; members: GithubMember[];
+  onConnect: () => void; onClose: () => void; onCreated: (number: number, reviewerError: string | null) => void;
+}) {
+  const [branches, setBranches] = useState<GithubBranches | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [head, setHead] = useState("");
+  const [base, setBase] = useState("");
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [draft, setDraft] = useState(false);
+  const [reviewers, setReviewers] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [needsAccount, setNeedsAccount] = useState(!account);
+
+  useEffect(() => {
+    let active = true;
+    dataRepository.listGithubBranches(projectId, repo.id)
+      .then((b) => {
+        if (!active) return;
+        setBranches(b);
+        const baseName = b.defaultBranch ?? b.branches[0]?.name ?? "";
+        setBase(baseName);
+        setHead(b.branches.find((x) => x.name !== baseName)?.name ?? "");
+      })
+      .catch((e) => { if (active) setLoadError(message(e)); });
+    return () => { active = false; };
+  }, [projectId, repo.id]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !busy) onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [busy, onClose]);
+
+  const candidates = members.filter((m) => m.login && (!account || m.login.toLowerCase() !== account.toLowerCase()));
+  const canSubmit = !busy && !needsAccount && !!head && !!base && head !== base && title.trim().length > 0;
+
+  async function submit() {
+    if (!canSubmit) return;
+    setBusy(true);
+    setError("");
+    try {
+      const created = await dataRepository.createGithubPull(projectId, repo.id, { title: title.trim(), body, head, base, draft, reviewers });
+      onCreated(created.number, created.reviewerError);
+    } catch (e) {
+      if ((e as ErrorWithCode)?.code === "github_not_connected") setNeedsAccount(true);
+      setError(message(e));
+      setBusy(false);
+    }
+  }
+
+  const fieldClass = "w-full text-sm px-2.5 py-1.5 rounded-md border";
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(15,18,53,0.42)", backdropFilter: "blur(4px)" }}
+      onMouseDown={(e) => { if (e.target === e.currentTarget && !busy) onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-labelledby="new-pull-title" className="w-full max-w-lg max-h-[90vh] overflow-y-auto p-5" style={solidCard}>
+        <div className="flex items-center gap-2 mb-1">
+          <GithubMark size={16} />
+          <h2 id="new-pull-title" className="text-base font-700 flex-1">새 PR 만들기</h2>
+          <button type="button" onClick={onClose} disabled={busy} className="w-7 h-7 rounded-md flex items-center justify-center cursor-pointer hover:bg-[var(--secondary)]" aria-label="닫기">×</button>
+        </div>
+        <p className="text-xs mb-4 font-mono" style={muted}>{repo.fullName}</p>
+
+        {needsAccount ? (
+          <div className="text-sm space-y-3">
+            <p>PR은 내 깃허브 계정 이름으로 만들어져요. 먼저 깃허브 계정을 연결해 주세요.</p>
+            <button type="button" onClick={onConnect} className={`${buttonClass} inline-flex items-center gap-1.5`} style={primaryStyle}><GithubMark size={13} />깃허브 계정 연결</button>
+          </div>
+        ) : loadError ? (
+          <p role="alert" className="text-sm" style={{ color: "#dc2626" }}>{loadError}</p>
+        ) : !branches ? (
+          <p role="status" className="text-sm" style={muted}>브랜치를 불러오는 중…</p>
+        ) : branches.branches.length < 2 ? (
+          <p className="text-sm" style={muted}>비교할 브랜치가 없어요. 작업한 브랜치를 깃허브에 먼저 푸시해 주세요.</p>
+        ) : (
+          <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="text-xs font-600 space-y-1" style={muted}>
+                <span>합칠 브랜치(작업한 브랜치)</span>
+                <select value={head} onChange={(e) => setHead(e.target.value)} className={`${fieldClass} font-mono`} style={inputStyle}>
+                  {branches.branches.map((b) => <option key={b.name} value={b.name}>{b.name}</option>)}
+                </select>
+              </label>
+              <label className="text-xs font-600 space-y-1" style={muted}>
+                <span>기준 브랜치</span>
+                <select value={base} onChange={(e) => setBase(e.target.value)} className={`${fieldClass} font-mono`} style={inputStyle}>
+                  {branches.branches.map((b) => <option key={b.name} value={b.name}>{b.name}{b.name === branches.defaultBranch ? " (기본)" : ""}</option>)}
+                </select>
+              </label>
+            </div>
+            {head && head === base && <p className="text-[11px]" style={{ color: "#b45309" }}>두 브랜치가 같아요. 다른 브랜치를 골라 주세요.</p>}
+            {branches.truncated && <p className="text-[11px]" style={muted}>브랜치가 많아 일부만 보여요.</p>}
+            <label className="block text-xs font-600 space-y-1" style={muted}>
+              <span>제목</span>
+              <input value={title} onChange={(e) => setTitle(e.target.value)} maxLength={256} required className={fieldClass} style={inputStyle} placeholder="무엇을 바꿨는지 한 줄로" autoFocus />
+            </label>
+            <label className="block text-xs font-600 space-y-1" style={muted}>
+              <span>설명 (선택)</span>
+              <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={5} maxLength={60000} className={`${fieldClass} resize-y`} style={inputStyle} placeholder="바꾼 이유, 확인할 점 등" />
+            </label>
+            {candidates.length > 0 && (
+              <fieldset className="text-xs space-y-1">
+                <legend className="font-600 mb-1" style={muted}>리뷰어 (깃허브를 연결한 팀원)</legend>
+                <div className="flex flex-wrap gap-x-3 gap-y-1">
+                  {candidates.map((m) => (
+                    <label key={m.memberId} className="inline-flex items-center gap-1 cursor-pointer">
+                      <input type="checkbox" checked={reviewers.includes(m.login!)}
+                        onChange={(e) => setReviewers((r) => (e.target.checked ? [...r, m.login!] : r.filter((x) => x !== m.login)))} />
+                      {m.name} <span className="font-mono" style={muted}>({m.login})</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            )}
+            <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer"><input type="checkbox" checked={draft} onChange={(e) => setDraft(e.target.checked)} /> 초안(Draft)으로 만들기</label>
+            {error && <p role="alert" className="text-xs" style={{ color: "#dc2626" }}>{error}</p>}
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={onClose} disabled={busy} className={buttonClass} style={buttonStyle}>취소</button>
+              <button type="submit" disabled={!canSubmit} className={buttonClass} style={primaryStyle}>{busy ? "만드는 중…" : "PR 만들기"}</button>
+            </div>
+          </form>
+        )}
+        {needsAccount && error && <p role="alert" className="text-xs mt-3" style={{ color: "#dc2626" }}>{error}</p>}
+      </div>
+    </div>
+  );
+}
+
+function PullView({ projectId, repo, number, refreshKey, account, onBack, onConnect, onAccountError, onSubmitted, canEditReviewers }: {
   projectId: string; repo: GithubRepo; number: number; refreshKey: number; account: string | null;
-  onBack: () => void; onConnect: () => void; onAccountError: (e: unknown) => void; onSubmitted: () => void;
+  onBack: () => void; onConnect: () => void; onAccountError: (e: unknown) => void; onSubmitted: () => void; canEditReviewers: boolean;
 }) {
   const storageKey = draftKey(projectId, repo.id, number);
   const [detail, setDetail] = useState<GithubPullDetail | null>(null);
@@ -699,6 +910,37 @@ function PullView({ projectId, repo, number, refreshKey, account, onBack, onConn
     for (const login of others) if (login && !login.endsWith("[bot]")) list.push({ login });
     return list.filter((c) => !account || c.login.toLowerCase() !== account.toLowerCase());
   }, [members, detail, account]);
+
+  // 주변 코드 펼치기: 파일마다 한 번 읽어 두고, 구간마다 펼친 줄 수를 기억한다. 보는 커밋이 바뀌면 모두 비운다.
+  const [contexts, setContexts] = useState<Record<string, FileContext>>({});
+  const [reveals, setReveals] = useState<Record<string, Record<number, GapReveal>>>({});
+  const loadingFiles = useRef(new Set<string>());
+  const shownHead = detail?.pull.headSha ?? null;
+  useEffect(() => { setContexts({}); setReveals({}); loadingFiles.current.clear(); }, [shownHead]);
+
+  async function expandGap(path: string, gap: number, how: "up" | "down" | "all") {
+    setReveals((r) => {
+      const cur = r[path]?.[gap] ?? { top: 0, bottom: 0 };
+      const next = how === "all" ? { top: Number.MAX_SAFE_INTEGER, bottom: 0 } : how === "down" ? { ...cur, top: cur.top + EXPAND_STEP } : { ...cur, bottom: cur.bottom + EXPAND_STEP };
+      return { ...r, [path]: { ...r[path], [gap]: next } };
+    });
+    const ctx = contexts[path];
+    if ((ctx && ctx.status !== "error") || loadingFiles.current.has(path)) return;
+    loadingFiles.current.add(path);
+    const head = shownSha.current;
+    setContexts((c) => ({ ...c, [path]: { status: "loading" } }));
+    try {
+      const file = await dataRepository.getGithubFile(projectId, repo.id, number, path);
+      if (head !== shownSha.current) return; // 그사이 다른 버전으로 바꿨다
+      // 서버는 PR의 지금 최신 커밋을 읽는다. 보고 있는 버전과 다르면 줄이 어긋나므로 채우지 않는다.
+      if (file.sha !== head) { setContexts((c) => ({ ...c, [path]: { status: "error", message: "새 커밋이 올라와서 지금 보는 버전의 코드를 펼칠 수 없어요. 새 버전을 본 뒤 다시 펼쳐 주세요." } })); return; }
+      setContexts((c) => ({ ...c, [path]: { status: "ready", lines: splitFileLines(file.text) } }));
+    } catch (e) {
+      if (head === shownSha.current) setContexts((c) => ({ ...c, [path]: { status: "error", message: message(e) } }));
+    } finally {
+      loadingFiles.current.delete(path);
+    }
+  }
 
   useEffect(() => { writeJson(storageKey, review.drafts.length > 0 || review.body.trim() ? review : null); }, [storageKey, review]);
   useEffect(() => { writeJson(viewedKey(repo.id, number), viewed.length > 0 ? viewed : null); }, [repo.id, number, viewed]);
@@ -936,6 +1178,10 @@ function PullView({ projectId, repo, number, refreshKey, account, onBack, onConn
             <span><span style={{ color: "var(--diff-add-fg)" }}>+{pull.additions}</span> <span style={{ color: "var(--diff-del-fg)" }}>−{pull.deletions}</span></span>
           </div>
           <ReviewStatusRow pull={pull} reviews={detail.reviews} checks={detail.checks} unresolved={detail.comments.filter((c) => c.inReplyToId === null && c.thread && !c.thread.resolved).length} account={account} />
+          {isOpen && canEditReviewers && account && (
+            <ReviewerEditor projectId={projectId} repoId={repo.id} number={number} requested={pull.requestedReviewers} author={pull.user?.login ?? null}
+              members={members} onAccountError={onAccountError} onChanged={onSubmitted} />
+          )}
           {!isOpen && (
             <div className="mt-3 px-3 py-2 rounded-md text-xs flex items-center gap-2" style={{ background: "var(--secondary)", ...muted }}>
               <span aria-hidden="true" style={{ color: pull.merged ? "#8b5cf6" : "#dc2626" }}>{pull.merged ? "⇄" : "⊘"}</span>
@@ -1044,6 +1290,9 @@ function PullView({ projectId, repo, number, refreshKey, account, onBack, onConn
               onAddDraft={addDraft}
               onCloseComposer={() => void closeComposer()}
               onRemoveDraft={(id) => setReview((r) => ({ ...r, drafts: r.drafts.filter((d) => d.id !== id) }))}
+              context={contexts[file.filename]}
+              reveal={reveals[file.filename]}
+              onExpand={(gap, how) => void expandGap(file.filename, gap, how)}
               thread={(c) => <Thread key={c.id} root={c} all={detail.comments} projectId={projectId} repoId={repo.id} number={number} canWrite={!!account} onAccountError={onAccountError} onReplied={onSubmitted} />}
             />
           );
@@ -1216,11 +1465,12 @@ function FileStatusDot({ status }: { status: string }) {
   return <span className="w-2 h-2 rounded-full shrink-0" style={{ background: color }} title={label} aria-label={label} role="img" />;
 }
 
-function FileDiff({ file, lines, open, collapsedReason, onToggle, viewed, onViewed, comments, commentCount, drafts, selection, canComment, wrap, composerText, setComposerText, onPick, onExtendUp, onAddDraft, onCloseComposer, onRemoveDraft, thread }: {
+function FileDiff({ file, lines, open, collapsedReason, onToggle, viewed, onViewed, comments, commentCount, drafts, selection, canComment, wrap, composerText, setComposerText, onPick, onExtendUp, onAddDraft, onCloseComposer, onRemoveDraft, thread, context, reveal, onExpand }: {
   file: GithubPullFile; lines: DiffLine[]; open: boolean; collapsedReason: string | null; onToggle: () => void; viewed: boolean; onViewed: (v: boolean) => void;
   comments: Map<string, GithubReviewComment[]> | undefined; commentCount: number; drafts: Draft[]; selection: Selection | null; canComment: boolean; wrap: boolean;
   composerText: string; setComposerText: (text: string) => void; onPick: (side: DiffSide, line: number, hunk: number, extend: boolean) => void; onExtendUp: () => void;
   onAddDraft: () => void; onCloseComposer: () => void; onRemoveDraft: (id: string) => void; thread: (root: GithubReviewComment) => ReactNode;
+  context?: FileContext; reveal?: Record<number, GapReveal>; onExpand: (gap: number, how: "up" | "down" | "all") => void;
 }) {
   const count = commentCount + drafts.length;
   const draftsByKey = useMemo(() => {
@@ -1228,6 +1478,11 @@ function FileDiff({ file, lines, open, collapsedReason, onToggle, viewed, onView
     for (const d of drafts) { const key = anchorKey(d.side, d.line); map.set(key, [...(map.get(key) ?? []), d]); }
     return map;
   }, [drafts]);
+  // 삭제된 파일은 펼칠 새 내용이 없다. 그 밖에는 diff 사이 숨은 줄 자리에 펼치기 버튼을 둔다.
+  const expandable = file.status !== "removed";
+  const fileLines = context?.status === "ready" ? context.lines : null;
+  const rows = useMemo(() => (expandable ? diffRows(lines, fileLines, reveal) : lines.map((line, index) => ({ type: "line" as const, line, index }))), [expandable, lines, fileLines, reveal]);
+  const lastGap = useMemo(() => lines.filter((l) => l.kind === "hunk").length, [lines]);
 
   return (
     <section id={fileAnchorId(file.filename)} style={{ ...cardStyle, scrollMarginTop: 8 }} aria-label={file.filename}>
@@ -1255,7 +1510,23 @@ function FileDiff({ file, lines, open, collapsedReason, onToggle, viewed, onView
         <div className="overflow-x-auto pb-1" style={{ borderBottomLeftRadius: RADIUS, borderBottomRightRadius: RADIUS }}>
           <table className="w-full text-[12px] font-mono border-collapse">
             <tbody>
-              {lines.map((line, i) => {
+              {rows.map((row) => {
+                if (row.type === "gap") {
+                  return <GapRow key={`gap-${row.gap.index}`} index={row.gap.index} last={row.gap.index === lastGap} hidden={row.hidden} context={context} onExpand={onExpand} />;
+                }
+                if (row.type === "context") {
+                  // 펼친 줄(바뀌지 않은 코드): 깃허브는 diff 밖의 줄에 코멘트를 받지 않으므로 코멘트 버튼이 없다
+                  return (
+                    <tr key={`ctx-${row.newLine}`} style={{ background: "color-mix(in srgb, var(--muted-foreground) 6%, transparent)" }}>
+                      <LineNo value={row.newLine} anchor={null} bg={undefined} />
+                      <td className={`px-2 ${wrap ? "whitespace-pre-wrap break-all" : "whitespace-pre"}`} style={{ color: "var(--muted-foreground)" }}>
+                        <span aria-hidden="true" className="select-none inline-block w-3"> </span>
+                        {row.text}
+                      </td>
+                    </tr>
+                  );
+                }
+                const { line, index: i } = row;
                 const anchor = anchorOf(line);
                 const keys = anchorKeysOf(line);
                 const here = keys.flatMap((k) => comments?.get(k) ?? []);
@@ -1313,6 +1584,38 @@ function FileDiff({ file, lines, open, collapsedReason, onToggle, viewed, onView
         </div>
       )}
     </section>
+  );
+}
+
+// diff 사이 숨은 줄 자리: 위로·아래로 20줄씩, 또는 모두 펼친다. 첫 구간(파일 맨 앞)은 위로만, 마지막(파일 끝)은 아래로만.
+// 파일을 처음 펼칠 때 한 번 읽어 오고, 실패하면 이유와 다시 시도를 보여 준다.
+function GapRow({ index, last, hidden, context, onExpand }: { index: number; last: boolean; hidden: number | null; context?: FileContext; onExpand: (gap: number, how: "up" | "down" | "all") => void }) {
+  const first = index === 0;
+  const few = hidden !== null && hidden <= EXPAND_STEP;
+  const linkClass = "cursor-pointer hover:underline disabled:opacity-50 disabled:cursor-wait";
+  const loading = context?.status === "loading";
+  const label = hidden === null ? "아래에 숨은 코드" : `숨은 코드 ${hidden}줄`;
+  return (
+    <tr style={{ background: "var(--diff-hunk-bg)" }}>
+      <td colSpan={2} className="px-3 py-1 font-sans text-[11px]" style={{ color: "var(--primary-text)" }}>
+        <div className="flex items-center gap-3 flex-wrap">
+          <span style={muted}>⋯ {label}</span>
+          {few ? (
+            <button type="button" disabled={loading} onClick={() => onExpand(index, "all")} className={linkClass}>모두 펼치기</button>
+          ) : (
+            <>
+              {!first && <button type="button" disabled={loading} onClick={() => onExpand(index, "down")} className={linkClass} aria-label={`위 코드에 이어서 아래로 ${EXPAND_STEP}줄 펼치기`}>↓ {EXPAND_STEP}줄</button>}
+              {!last && <button type="button" disabled={loading} onClick={() => onExpand(index, "up")} className={linkClass} aria-label={`아래 코드 위쪽으로 ${EXPAND_STEP}줄 펼치기`}>↑ {EXPAND_STEP}줄</button>}
+              <button type="button" disabled={loading} onClick={() => onExpand(index, "all")} className={linkClass}>모두 펼치기</button>
+            </>
+          )}
+          {loading && <span role="status" style={muted}>불러오는 중…</span>}
+          {context?.status === "error" && (
+            <span role="alert" style={{ color: "#dc2626" }}>{context.message} <button type="button" onClick={() => onExpand(index, "all")} className="underline cursor-pointer">다시 시도</button></span>
+          )}
+        </div>
+      </td>
+    </tr>
   );
 }
 

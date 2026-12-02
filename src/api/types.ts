@@ -653,6 +653,12 @@ export interface GithubReviewComment {
 export interface GithubReview { id: number; state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED" | "DISMISSED"; body: string; bodyHtml?: string | null; commitId?: string | null; user: GithubUser | null; submittedAt: string | null; htmlUrl: string }
 // 두 커밋 사이 바뀐 내용(재리뷰: 내 지난 리뷰 커밋 → 지금). status "diverged"는 그 사이 기록이 바뀐 것(강제 푸시)
 export interface GithubCompare { base: string; head: string; status: string; commits: { sha: string; message: string; author: string | null }[]; files: GithubPullFile[] }
+// PR 만들기: 저장소 브랜치(기본 브랜치가 맨 앞), 만들 내용, 결과(리뷰어 요청만 실패했으면 그 이유)
+export interface GithubBranches { defaultBranch: string | null; branches: { name: string; protected: boolean }[]; truncated: boolean }
+export interface GithubCreatePullInput { title: string; body: string; head: string; base: string; draft: boolean; reviewers: string[] }
+export interface GithubCreatedPull { number: number; htmlUrl: string; reviewerError: string | null }
+// 주변 코드 펼치기: PR 최신 커밋(head) 기준 파일 내용
+export interface GithubFileContent { path: string; sha: string; text: string }
 export interface GithubPullDetail {
   pull: GithubPull & { body: string; bodyHtml?: string | null; headSha: string; additions: number; deletions: number; changedFiles: number; commits: number; mergeableState: string | null };
   files: GithubPullFile[];

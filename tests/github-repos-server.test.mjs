@@ -120,8 +120,22 @@ await check('실시간 채널 github:<프로젝트>는 그 프로젝트 팀원�
   assert.equal((await rpc(2, "select can_access_project_realtime_topic('tasks:p1') as ok"))[0].ok, true); // 기존 채널은 그대로
 });
 
+await check('PR 만들기·리뷰어 바꾸기 확인: 진행 중인 프로젝트의 팀원만(팀장 아닌 팀원도 된다)', async () => {
+  for (const i of [0, 1, 2]) await rpc(i, "select assert_project_github_writable('p1')");
+  await rejects(rpc(3, "select assert_project_github_writable('p1')"), /팀원만/);
+  await rejects(rpc(4, "select assert_project_github_writable('p1')"), /팀원만/); // 다른 프로젝트 팀장
+  await rejects(rpc(0, "select assert_project_github_writable('p3')"), /진행 중인 프로젝트/); // 종료된 프로젝트
+  await rejects(rpc(0, "select assert_project_github_writable('nope')"), /팀원만/);
+  await db.exec('reset role');
+  await db.query("select set_config('request.jwt.claim.sub','',false)");
+  await db.exec('set role anon');
+  await rejects(db.query("select assert_project_github_writable('p1')"), /permission denied/);
+  await db.exec('reset role');
+});
+
 // 마이그레이션 단독 파일도 이미 적용된 스키마 위에서 다시 실행해도 안전해야 한다.
 await db.exec('reset role');
 await db.exec(readFileSync(new URL('../supabase/migrations/2611271400_github_code_review.sql', import.meta.url), 'utf8'));
+await db.exec(readFileSync(new URL('../supabase/migrations/2612011730_github_write_check.sql', import.meta.url), 'utf8'));
 assert.equal((await db.query("select count(*)::int as n from project_github_repos where project_id='p1'")).rows[0].n, 4);
 console.log(`github code review: ${count} checks passed`);

@@ -266,6 +266,13 @@ export interface DataRepository {
   compareGithubPull(projectId: string, repoId: number, number: number, base: string): Promise<import("./types").GithubCompare>;
   resolveGithubThread(projectId: string, repoId: number, number: number, threadId: string, resolved: boolean): Promise<void>;
   replyGithubComment(projectId: string, repoId: number, number: number, commentId: number, body: string): Promise<void>;
+  listGithubBranches(projectId: string, repoId: number): Promise<import("./types").GithubBranches>;
+  // PR 만들기(내 깃허브 계정으로). 리뷰어는 팀원 중 깃허브 계정을 연결한 사람만.
+  createGithubPull(projectId: string, repoId: number, input: import("./types").GithubCreatePullInput): Promise<import("./types").GithubCreatedPull>;
+  // 리뷰어 추가·빼기(내 깃허브 계정으로)
+  setGithubReviewers(projectId: string, repoId: number, number: number, add: string[], remove: string[]): Promise<void>;
+  // 주변 코드 펼치기: 그 PR에서 바뀐 파일의 최신 내용
+  getGithubFile(projectId: string, repoId: number, number: number, path: string): Promise<import("./types").GithubFileContent>;
   // 저장소 연결·PR·리뷰가 바뀌면(웹훅) 알린다.
   subscribeToGithub(projectId: string, onChange: () => void): () => void;
 }
