@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createHmac, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { importSPKI, jwtVerify } from 'jose';
 import { createTestDb, setupProject, startApp, APP_URL } from './helpers.mjs';
-import { githubNotificationsFor, mentionedLogins, summarizeChecks } from '../dist/github.js';
+import { encodeRepoPath, githubNotificationsFor, isBranchName, mentionedLogins, summarizeChecks } from '../dist/github.js';
 
 let pg, app, api, origin, s;
 const call = (user, method, path, body) => api(user?.token ?? null, method, path, body);
@@ -77,10 +77,39 @@ async function fakeGithub(url, init = {}) {
   const inst = auth?.startsWith('Bearer ghs_inst') ? Number(auth.slice('Bearer ghs_inst'.length)) : null;
   const canRead = login ? (gh.access[full] ?? []).includes(login) : inst !== null && gh.installed[full] === inst;
   if (!canRead) return json(404, { message: 'Not Found' });
-  if (rest === '') return json(200, { name: full.split('/')[1], owner: { login: full.split('/')[0] } });
+  if (rest === '') return json(200, { name: full.split('/')[1], owner: { login: full.split('/')[0] }, default_branch: 'main' });
+  if (rest === '/branches') return json(200, [{ name: 'feat/login', protected: false }, { name: 'main', protected: true }, { name: 'docs', protected: false }]);
+  if (rest.startsWith('/contents/')) {
+    gh.contentReads = (gh.contentReads ?? 0) + 1;
+    if (u.searchParams.get('ref') !== 'abc123') return json(404, { message: 'No commit found for the ref' }); // 서버가 PR의 head로 정해야 한다
+    const file = decodeURIComponent(rest.slice('/contents/'.length));
+    if (file === 'src/login.ts') return json(200, { type: 'file', size: 10, encoding: 'base64', content: Buffer.from('a\nc\nd\ne\nf\ng\n').toString('base64') });
+    if (file === 'assets/logo.png') return json(200, { type: 'file', size: 4, encoding: 'base64', content: Buffer.from([0x89, 0x50, 0x00, 0x47]).toString('base64') });
+    if (file === 'docs/huge.md') return json(200, { type: 'file', size: 2 * 1024 * 1024, encoding: 'none', content: '' });
+    return json(404, { message: 'Not Found' });
+  }
+  if (rest === '/pulls' && method === 'POST') {
+    if (!login) return json(403, { message: 'Resource not accessible by integration' }); // 설치 토큰으로는 만들지 않는다
+    if (body.head === 'feat/login') return json(422, { message: 'Validation Failed', errors: [{ message: `A pull request already exists for team:feat/login.` }] });
+    if (body.head === 'ghost') return json(422, { message: 'Validation Failed', errors: [{ resource: 'PullRequest', field: 'head', code: 'invalid' }] });
+    gh.createdPull = { ...body, by: login };
+    return json(201, { number: 6, html_url: 'https://github.com/team/app/pull/6' });
+  }
+  m = /^\/pulls\/(\d+)\/requested_reviewers$/.exec(rest);
+  if (m) {
+    if (!login) return json(403, { message: 'Resource not accessible by integration' });
+    gh.reviewerCalls = [...(gh.reviewerCalls ?? []), { method, number: Number(m[1]), reviewers: body.reviewers, by: login }];
+    if (method === 'POST' && m[1] === '5' && body.reviewers.some((r) => r.toLowerCase() === PULL.user.login)) return json(422, { message: 'Review cannot be requested from pull request author.' });
+    return json(method === 'POST' ? 201 : 200, { number: Number(m[1]) });
+  }
   if (rest === '/pulls') return json(200, [PULL]);
   if (rest === '/pulls/5') return json(200, PULL);
-  if (rest === '/pulls/5/files') return json(200, [{ filename: 'src/login.ts', status: 'modified', additions: 3, deletions: 1, patch: '@@ -1,2 +1,4 @@\n a\n-b\n+c\n+d\n+e', blob_url: 'https://github.com/x' }]);
+  if (rest.startsWith('/pulls/5/files')) return json(200, [
+    { filename: 'src/login.ts', status: 'modified', additions: 3, deletions: 1, patch: '@@ -1,2 +1,4 @@\n a\n-b\n+c\n+d\n+e', blob_url: 'https://github.com/x' },
+    { filename: 'assets/logo.png', status: 'added', additions: 0, deletions: 0 },
+    { filename: 'docs/huge.md', status: 'modified', additions: 1, deletions: 1 },
+    { filename: 'old/gone.ts', status: 'removed', additions: 0, deletions: 3, patch: '@@ -1,3 +0,0 @@\n-x\n-y\n-z' },
+  ]);
   const wantsHtml = init.headers.accept === 'application/vnd.github.full+json'; // 본문 HTML(body_html)도 달라고 했는지
   if (rest === '/pulls/5/comments' && method === 'GET') return json(200, [{ ...(wantsHtml ? { body_html: '<p>이름을 <code>바꿔</code> 주세요</p>' } : {}), id: 900, path: 'src/login.ts', line: 3, side: 'RIGHT', body: '이름을 바꿔 주세요', user: { login: 'leader-gh' }, created_at: '2026-11-21T01:00:00Z', in_reply_to_id: null, html_url: 'https://x', pull_request_review_id: 1 }]);
   if (rest === '/pulls/5/reviews' && method === 'GET') return json(200, [{ id: 1, state: 'COMMENTED', body: '', user: { login: 'leader-gh' }, submitted_at: '2026-11-21T01:00:00Z' }, { id: 2, state: 'PENDING', user: { login: 'x' } }]);
@@ -417,6 +446,90 @@ test('팀원 깃허브 아이디: 팀원만, 연결하지 않은 팀원은 login
   assert.ok(logins.includes('leader-gh') && logins.includes('member-gh'), JSON.stringify(res.body));
   assert.ok(res.body.every((m) => typeof m.name === 'string' && 'memberId' in m));
   assert.deepEqual((await call(s.outsider, 'GET', `/projects/${s.projectId}/github/members`)).body, []);
+});
+
+test('경로·브랜치 이름 검사: ..·빈 조각·역슬래시·제어 문자·포크 브랜치는 거절', () => {
+  assert.equal(encodeRepoPath('src/한글 파일.ts'), 'src/%ED%95%9C%EA%B8%80%20%ED%8C%8C%EC%9D%BC.ts');
+  assert.equal(encodeRepoPath('a/b?c#d'), 'a/b%3Fc%23d');
+  for (const bad of ['', '../x', 'a/../../installation', 'a//b', '/a', 'a/', './a', 'a\\b', 'a\nb', 'x'.repeat(1001)]) assert.equal(encodeRepoPath(bad), null, bad);
+  for (const ok of ['main', 'feat/login', 'fix/한글-브랜치', 'release-1.2']) assert.equal(isBranchName(ok), true, ok);
+  for (const bad of ['', 'owner:feat', 'a..b', 'a b', '-x', 'x/', 'x.lock', 'a//b', 'a/.hidden', '@', 'a@{1}', 'a~1', 'a^', 'a*', 'a[', 'a\\b']) assert.equal(isBranchName(bad), false, bad);
+});
+
+test('주변 코드 펼치기: 이 PR의 바뀐 파일만, head 버전으로, 큰 파일·바이너리·삭제된 파일은 안내', async () => {
+  const base = `/projects/${s.p}/github/repos/${s.repoId}/pulls/5/file`;
+  const ok = await call(s.member, 'GET', `${base}?path=${encodeURIComponent('src/login.ts')}`);
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.deepEqual(ok.body, { path: 'src/login.ts', sha: 'abc123', text: 'a\nc\nd\ne\nf\ng\n' });
+  const read = lastCall((c) => c.url.includes('/contents/'));
+  assert.equal(read.auth, 'Bearer ghs_inst77'); // 읽기는 설치 토큰
+  assert.equal(new URL(read.url).pathname, '/repos/team/app/contents/src/login.ts');
+  // 변경 목록에 없는 파일·경로 조작은 깃허브에 묻기 전에 막는다
+  const before = gh.contentReads;
+  for (const path of ['README.md', '../../installation/repositories', 'src/../../../../app', '']) {
+    const res = await call(s.member, 'GET', `${base}?path=${encodeURIComponent(path)}`);
+    assert.ok(res.status === 400 || res.status === 404, `${path} → ${res.status}`);
+  }
+  assert.equal(gh.contentReads, before);
+  assert.equal((await call(s.member, 'GET', `${base}?path=${encodeURIComponent('assets/logo.png')}`)).body.code, 'github_file_binary');
+  assert.equal((await call(s.member, 'GET', `${base}?path=${encodeURIComponent('docs/huge.md')}`)).body.code, 'github_file_too_large');
+  assert.match((await call(s.member, 'GET', `${base}?path=${encodeURIComponent('old/gone.ts')}`)).body.message, /삭제된 파일/);
+  assert.equal((await call(s.outsider, 'GET', `${base}?path=${encodeURIComponent('src/login.ts')}`)).status, 404); // 팀원이 아니면 저장소를 찾을 수 없다
+});
+
+test('브랜치 목록: 팀원만, 기본 브랜치를 맨 앞에', async () => {
+  const res = await call(s.member, 'GET', `/projects/${s.p}/github/repos/${s.repoId}/branches`);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(res.body.defaultBranch, 'main');
+  assert.deepEqual(res.body.branches.map((b) => b.name), ['main', 'docs', 'feat/login']);
+  assert.equal(res.body.branches[0].protected, true);
+  assert.equal((await call(s.outsider, 'GET', `/projects/${s.p}/github/repos/${s.repoId}/branches`)).status, 404);
+});
+
+test('PR 만들기: 내 깃허브 계정으로, 리뷰어는 팀원만, 잘못된 브랜치·중복·종료된 프로젝트는 거절', async () => {
+  const path = `/projects/${s.p}/github/repos/${s.repoId}/pulls`;
+  const make = (user, body) => call(user, 'POST', path, { title: '새 기능', body: '설명', head: 'docs', base: 'main', ...body });
+  // 입력 검사(깃허브에 묻기 전)
+  assert.equal((await make(s.member, { head: 'other:docs' })).status, 400);
+  assert.equal((await make(s.member, { head: 'main' })).status, 400);
+  assert.equal((await make(s.member, { title: '   ' })).status, 400);
+  const outside = await make(s.member, { reviewers: ['stranger-gh'] });
+  assert.equal(outside.status, 400);
+  assert.match(outside.body.message, /팀원 중 깃허브 계정을 연결한 사람만/);
+  assert.equal(gh.createdPull, undefined); // 아무것도 만들지 않았다
+  assert.equal((await make(s.outsider, {})).status, 404); // 팀원이 아니면 저장소를 찾을 수 없다
+  // 만들기 + 리뷰어(대소문자 달라도 팀원 표기로)
+  const created = await make(s.member, { reviewers: ['Leader-GH'], draft: true });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.deepEqual(created.body, { number: 6, htmlUrl: 'https://github.com/team/app/pull/6', reviewerError: null });
+  assert.deepEqual(gh.createdPull, { title: '새 기능', body: '설명', head: 'docs', base: 'main', draft: true, by: 'member-gh' });
+  assert.match(lastCall((c) => c.method === 'POST' && c.url.endsWith('/repos/team/app/pulls')).auth, /^Bearer gho_member-gh/);
+  assert.deepEqual(gh.reviewerCalls.at(-1), { method: 'POST', number: 6, reviewers: ['leader-gh'], by: 'member-gh' });
+  // 깃허브가 거절한 경우의 안내
+  const dup = await make(s.member, { head: 'feat/login' });
+  assert.equal(dup.body.code, 'github_pull_exists');
+  assert.match((await make(s.member, { head: 'ghost' })).body.message, /브랜치를 찾을 수 없습니다/);
+  // 종료된 프로젝트
+  await pg.query("update projects set status = 'done' where id = $1", [s.projectId]);
+  try {
+    const done = await make(s.member, { head: 'docs' });
+    assert.equal(done.status, 400);
+    assert.match(done.body.message, /진행 중인 프로젝트/);
+  } finally { await pg.query("update projects set status = 'active' where id = $1", [s.projectId]); }
+});
+
+test('리뷰어 바꾸기: 추가는 팀원만, 빼기·추가를 내 계정으로, PR 작성자는 안내', async () => {
+  const path = `/projects/${s.p}/github/repos/${s.repoId}/pulls/5/reviewers`;
+  assert.equal((await call(s.leader, 'POST', path, {})).status, 400);
+  assert.match((await call(s.leader, 'POST', path, { add: ['stranger-gh'] })).body.message, /팀원 중/);
+  assert.equal((await call(s.leader, 'POST', path, { remove: ['bad name!'] })).status, 400);
+  assert.equal((await call(s.outsider, 'POST', path, { add: ['leader-gh'] })).status, 404);
+  gh.reviewerCalls = [];
+  assert.equal((await call(s.leader, 'POST', path, { remove: ['leader-gh'] })).status, 204);
+  assert.deepEqual(gh.reviewerCalls, [{ method: 'DELETE', number: 5, reviewers: ['leader-gh'], by: 'leader-gh' }]);
+  const author = await call(s.leader, 'POST', path, { add: ['member-gh'] });
+  assert.equal(author.status, 400);
+  assert.match(author.body.message, /PR을 만든 사람/);
 });
 
 test('저장소 연결 해제: 팀장·부팀장만', async () => {

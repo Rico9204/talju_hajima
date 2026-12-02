@@ -44,6 +44,30 @@ export function parseRepoInput(input: string): { owner: string; repo: string } |
   return { owner: match[1], repo: match[2] };
 }
 
+const MAX_FILE_BYTES = 1024 * 1024; // 펼쳐 볼 파일 크기 상한(깃허브 contents API가 본문을 함께 주는 한도와 같다)
+const MAX_BRANCHES = 300;
+
+// 저장소 안 파일 경로를 깃허브 API 주소 조각으로. 조각마다 인코딩하고, "."·".."·빈 조각·역슬래시·제어 문자는 거절한다.
+// (".."가 주소에 남으면 fetch가 경로를 정리하면서 /repos/o/r/contents 밖의 다른 API를 설치 토큰으로 부르게 된다.)
+export function encodeRepoPath(path: string): string | null {
+  if (typeof path !== "string" || path.length === 0 || path.length > 1000) return null;
+  if (/[\\\u0000-\u001f\u007f]/.test(path)) return null;
+  const parts = path.split("/");
+  if (parts.some((p) => p === "" || p === "." || p === "..")) return null;
+  return parts.map(encodeURIComponent).join("/");
+}
+
+// 같은 저장소의 브랜치 이름(git check-ref-format 규칙). ":"(다른 사람의 포크 브랜치 "owner:branch")는 받지 않는다.
+export function isBranchName(name: unknown): name is string {
+  if (typeof name !== "string" || name.length === 0 || name.length > 255) return false;
+  if (/[\u0000- \u007f~^:?*[\\]/.test(name)) return false;
+  if (name.startsWith("/") || name.startsWith("-") || name.endsWith("/") || name.endsWith(".") || name.endsWith(".lock")) return false;
+  if (name.includes("..") || name.includes("//") || name.includes("@{") || name === "@") return false;
+  return !name.split("/").some((part) => part.startsWith("."));
+}
+
+const isLogin = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(value);
+
 interface TokenGrant { access_token: string; expires_in?: number; refresh_token?: string; refresh_token_expires_in?: number }
 interface AccountRow { github_user_id: number; login: string; access_token_enc: string; access_expires_at: string | null; refresh_token_enc: string | null; refresh_expires_at: string | null }
 interface RepoRow { id: number; project_id: string; owner: string; repo: string; installation_id: number }
@@ -113,7 +137,8 @@ export class GithubService {
     try { data = text ? JSON.parse(text) : null; } catch { data = null; }
     if (!response.ok) {
       const rateLimited = response.status === 429 || (response.status === 403 && response.headers.get("x-ratelimit-remaining") === "0");
-      const detail = [data?.message, ...(Array.isArray(data?.errors) ? data.errors.map((e: any) => (typeof e === "string" ? e : e?.message)) : [])].filter(Boolean).join(" / ");
+      // errors 항목은 문장(message)이 없고 { field, code }만 올 때도 있다(예: PR 만들기의 잘못된 head) → "field: head invalid"로 남긴다.
+      const detail = [data?.message, ...(Array.isArray(data?.errors) ? data.errors.map((e: any) => (typeof e === "string" ? e : e?.message ?? (e?.field ? `field: ${e.field} ${e.code ?? ""}`.trim() : null))) : [])].filter(Boolean).join(" / ");
       throw new GithubApiError(response.status, detail, rateLimited);
     }
     return data as T;
@@ -131,6 +156,12 @@ export class GithubService {
       if (message.includes("own pull request")) throw new BadRequestException("자기 PR은 승인하거나 변경을 요청할 수 없습니다. 코멘트로 남겨 주세요.");
       if (message.includes("part of the diff") || message.includes("could not be resolved")) throw new BadRequestException("코멘트를 단 줄이 지금의 PR 변경 내용에 없습니다. 새로 고친 뒤 다시 시도해 주세요.");
       if (message.includes("pending review")) throw new BadRequestException("깃허브에 제출하지 않은 리뷰(Pending)가 남아 있습니다. 깃허브에서 먼저 제출하거나 지워 주세요.");
+      if (message.includes("pull request already exists")) throw new BadRequestException({ message: "이 브랜치로 만든 열린 PR이 이미 있습니다.", code: "github_pull_exists" });
+      if (message.includes("no commits between")) throw new BadRequestException("두 브랜치 사이에 바뀐 커밋이 없습니다. 브랜치를 확인해 주세요.");
+      if (message.includes("field: head") || message.includes("invalid head") || message.includes("head sha can't be blank")) throw new BadRequestException("비교할 브랜치를 찾을 수 없습니다. 깃허브에 브랜치를 푸시했는지 확인해 주세요.");
+      if (message.includes("field: base") || message.includes("invalid base")) throw new BadRequestException("기준 브랜치를 찾을 수 없습니다.");
+      if (message.includes("review cannot be requested from pull request author")) throw new BadRequestException("PR을 만든 사람에게는 리뷰를 요청할 수 없습니다.");
+      if (message.includes("collaborators")) throw new BadRequestException("저장소 협업자(Collaborator)에게만 리뷰를 요청할 수 있습니다. 깃허브 저장소 설정에서 팀원을 협업자로 추가해 주세요.");
       throw new BadRequestException(`깃허브가 요청을 거절했습니다: ${error.message || "알 수 없는 이유"}`);
     }
     this.logger.warn(`깃허브 오류 ${error.status}: ${error.message}`);
@@ -502,6 +533,101 @@ export class GithubService {
     return { id: result.id };
   }
 
+  // ── 주변 코드 펼치기: PR에서 바뀐 파일의 최신(head) 내용 ──
+  // diff의 덩어리 사이는 바뀌지 않은 줄이라 옛·새 파일이 같으므로 새 파일 하나로 펼친다(옛 줄 번호는 화면이 계산한다).
+  // 경로는 이 PR의 변경 파일 목록에 있는 것만, 버전(ref)은 사용자가 아니라 서버가 PR에서 정한다.
+  async fileContent(userId: string, projectId: string, repoId: number, number: number, path: string) {
+    this.require();
+    if (encodeRepoPath(path) === null) throw new BadRequestException("파일 경로가 올바르지 않습니다.");
+    const repo = await this.repo(userId, projectId, repoId);
+    const [pull, files] = await Promise.all([
+      this.readAsApp<any>(repo, `/pulls/${number}`),
+      this.readPages<any>(repo, `/pulls/${number}/files`, MAX_FILES),
+    ]);
+    const file = files.find((f) => f?.filename === path);
+    if (!file) throw new NotFoundException("이 PR에서 바뀐 파일이 아닙니다.");
+    if (file.status === "removed") throw new BadRequestException("삭제된 파일은 펼칠 내용이 없습니다.");
+    const sha = String(pull.head?.sha ?? "");
+    if (!/^[0-9a-f]{4,40}$/i.test(sha)) throw new NotFoundException("PR을 찾을 수 없습니다."); // 16진수만(주소에 그대로 들어간다)
+    const encoded = encodeRepoPath(String(file.filename));
+    if (encoded === null) throw new BadRequestException("파일 경로가 올바르지 않습니다.");
+    const data = await this.readAsApp<any>(repo, `/contents/${encoded}?ref=${sha}`);
+    if (Array.isArray(data) || data?.type !== "file") throw new BadRequestException("파일이 아니어서 펼칠 수 없습니다.");
+    const tooLarge = () => new BadRequestException({ message: "파일이 너무 커서 펼칠 수 없습니다(1MB까지). 깃허브에서 확인해 주세요.", code: "github_file_too_large" });
+    if (typeof data.size === "number" && data.size > MAX_FILE_BYTES) throw tooLarge();
+    if (data.encoding !== "base64" || typeof data.content !== "string") throw tooLarge(); // 1MB가 넘으면 깃허브가 본문을 비워 준다
+    const bytes = Buffer.from(data.content, "base64");
+    if (bytes.length > MAX_FILE_BYTES) throw tooLarge();
+    if (bytes.includes(0)) throw new BadRequestException({ message: "바이너리 파일은 펼칠 수 없습니다.", code: "github_file_binary" });
+    return { path: String(file.filename), sha, text: bytes.toString("utf8") };
+  }
+
+  // ── PR 만들기 ──
+  // 브랜치 목록은 설치 토큰으로 읽는다(기본 브랜치를 맨 앞에).
+  async branches(userId: string, projectId: string, repoId: number) {
+    this.require();
+    const repo = await this.repo(userId, projectId, repoId);
+    const [info, list] = await Promise.all([
+      this.readAsApp<{ default_branch?: string }>(repo, ""),
+      this.readPages<{ name: string; protected?: boolean }>(repo, "/branches", MAX_BRANCHES),
+    ]);
+    const defaultBranch = typeof info?.default_branch === "string" ? info.default_branch : null;
+    const names = list.filter((b) => typeof b?.name === "string").map((b) => ({ name: b.name, protected: !!b.protected }));
+    names.sort((a, b) => (a.name === defaultBranch ? -1 : b.name === defaultBranch ? 1 : a.name.localeCompare(b.name)));
+    return { defaultBranch, branches: names, truncated: list.length >= MAX_BRANCHES };
+  }
+
+  // 만들기는 사용자 토큰으로(깃허브가 그 사람의 저장소 권한을 확인하고, 그 사람 이름으로 만든다). 이 앱의 규칙(진행 중인 프로젝트의 팀원)은 DB가 확인한다.
+  // 리뷰어는 만든 뒤에 요청하고, 그것만 실패하면 PR은 그대로 두고 이유를 함께 돌려준다.
+  async createPull(userId: string, projectId: string, repoId: number, input: CreatePullDto) {
+    this.require();
+    const repo = await this.repo(userId, projectId, repoId);
+    await this.db.asUser(userId, (query) => query("select public.assert_project_github_writable($1)", [projectId]));
+    const title = input.title.trim();
+    if (!title) throw new BadRequestException("PR 제목을 입력해 주세요.");
+    if (!isBranchName(input.head) || !isBranchName(input.base)) throw new BadRequestException("브랜치 이름이 올바르지 않습니다.");
+    if (input.head === input.base) throw new BadRequestException("비교할 브랜치와 기준 브랜치가 같습니다.");
+    const reviewers = await this.teamReviewers(userId, projectId, input.reviewers ?? []);
+    const created = await this.asGithubUser(userId, (auth) => this.call<any>(auth, "POST", `/repos/${repo.owner}/${repo.repo}/pulls`, {
+      title, body: input.body ?? "", head: input.head, base: input.base, draft: !!input.draft,
+    }));
+    let reviewerError: string | null = null;
+    if (reviewers.length > 0) {
+      try {
+        await this.asGithubUser(userId, (auth) => this.call(auth, "POST", `/repos/${repo.owner}/${repo.repo}/pulls/${created.number}/requested_reviewers`, { reviewers }));
+      } catch (error) {
+        reviewerError = error instanceof HttpException ? String((error.getResponse() as any)?.message ?? error.message) : "리뷰어를 지정하지 못했습니다.";
+      }
+    }
+    this.hub?.notifyChanged(GITHUB_TOPIC(projectId));
+    return { number: Number(created.number), htmlUrl: String(created.html_url ?? ""), reviewerError };
+  }
+
+  // ── 리뷰어 바꾸기(사용자 토큰). 추가는 이 프로젝트 팀원 중 깃허브 계정을 연결한 사람만(밖의 깃허브 사용자에게 알림이 가지 않게) ──
+  async setReviewers(userId: string, projectId: string, repoId: number, number: number, add: string[], remove: string[]) {
+    this.require();
+    const repo = await this.repo(userId, projectId, repoId);
+    await this.db.asUser(userId, (query) => query("select public.assert_project_github_writable($1)", [projectId]));
+    const toAdd = await this.teamReviewers(userId, projectId, add);
+    if (!remove.every(isLogin)) throw new BadRequestException("깃허브 아이디가 올바르지 않습니다.");
+    const toRemove = [...new Set(remove.map((l) => l.toLowerCase()))].filter((l) => !toAdd.some((a) => a.toLowerCase() === l));
+    if (toAdd.length === 0 && toRemove.length === 0) throw new BadRequestException("바꿀 리뷰어를 골라 주세요.");
+    const path = `/repos/${repo.owner}/${repo.repo}/pulls/${number}/requested_reviewers`;
+    if (toRemove.length > 0) await this.asGithubUser(userId, (auth) => this.call(auth, "DELETE", path, { reviewers: toRemove }));
+    if (toAdd.length > 0) await this.asGithubUser(userId, (auth) => this.call(auth, "POST", path, { reviewers: toAdd }));
+    this.hub?.notifyChanged(GITHUB_TOPIC(projectId));
+  }
+
+  // 요청한 아이디들이 모두 이 프로젝트 팀원(깃허브 계정 연결)인지 확인하고, 팀원 목록에 적힌 표기 그대로 돌려준다.
+  private async teamReviewers(userId: string, projectId: string, logins: string[]): Promise<string[]> {
+    if (logins.length === 0) return [];
+    if (!logins.every(isLogin)) throw new BadRequestException("깃허브 아이디가 올바르지 않습니다.");
+    const team = new Map((await this.listMembers(userId, projectId)).filter((m) => m.login).map((m) => [m.login!.toLowerCase(), m.login!]));
+    const picked = [...new Set(logins.map((l) => l.toLowerCase()))].map((l) => team.get(l));
+    if (picked.some((l) => !l)) throw new BadRequestException("이 프로젝트 팀원 중 깃허브 계정을 연결한 사람만 리뷰어로 지정할 수 있습니다.");
+    return picked as string[];
+  }
+
   // ── 웹훅: PR·리뷰가 바뀌면 그 저장소를 연결한 프로젝트의 화면에 "다시 읽어라"를 보낸다 ──
   verifySignature(raw: Buffer, signature: string | undefined): boolean {
     const secret = this.settings?.webhookSecret;
@@ -687,6 +813,20 @@ class ReplyDto {
   @IsString() @MaxLength(20000) body!: string;
 }
 
+export class CreatePullDto {
+  @IsString() @MaxLength(256) title!: string;
+  @IsOptional() @IsString() @MaxLength(60000) body?: string;
+  @IsString() @MaxLength(255) head!: string;
+  @IsString() @MaxLength(255) base!: string;
+  @IsOptional() @IsBoolean() draft?: boolean;
+  @IsOptional() @IsArray() @ArrayMaxSize(15) @IsString({ each: true }) @MaxLength(39, { each: true }) reviewers?: string[];
+}
+
+class ReviewersDto {
+  @IsOptional() @IsArray() @ArrayMaxSize(15) @IsString({ each: true }) @MaxLength(39, { each: true }) add?: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(15) @IsString({ each: true }) @MaxLength(39, { each: true }) remove?: string[];
+}
+
 @Controller()
 export class GithubController {
   constructor(private readonly github: GithubService) {}
@@ -772,6 +912,31 @@ export class GithubController {
   @UseGuards(AuthGuard)
   comparePull(@UserId() userId: string, @Param("projectId") projectId: string, @Param("repoId", ParseIntPipe) repoId: number, @Param("number", ParseIntPipe) number: number, @QueryParam("base") base?: string) {
     return this.github.compare(userId, projectId, repoId, number, String(base ?? ""));
+  }
+
+  @Get("projects/:projectId/github/repos/:repoId/branches")
+  @UseGuards(AuthGuard)
+  branches(@UserId() userId: string, @Param("projectId") projectId: string, @Param("repoId", ParseIntPipe) repoId: number) {
+    return this.github.branches(userId, projectId, repoId);
+  }
+
+  @Post("projects/:projectId/github/repos/:repoId/pulls")
+  @UseGuards(AuthGuard)
+  createPull(@UserId() userId: string, @Param("projectId") projectId: string, @Param("repoId", ParseIntPipe) repoId: number, @Body() body: CreatePullDto) {
+    return this.github.createPull(userId, projectId, repoId, body);
+  }
+
+  @Get("projects/:projectId/github/repos/:repoId/pulls/:number/file")
+  @UseGuards(AuthGuard)
+  file(@UserId() userId: string, @Param("projectId") projectId: string, @Param("repoId", ParseIntPipe) repoId: number, @Param("number", ParseIntPipe) number: number, @QueryParam("path") path?: string) {
+    return this.github.fileContent(userId, projectId, repoId, number, typeof path === "string" ? path : "");
+  }
+
+  @Post("projects/:projectId/github/repos/:repoId/pulls/:number/reviewers")
+  @HttpCode(204)
+  @UseGuards(AuthGuard)
+  async reviewers(@UserId() userId: string, @Param("projectId") projectId: string, @Param("repoId", ParseIntPipe) repoId: number, @Param("number", ParseIntPipe) number: number, @Body() body: ReviewersDto) {
+    await this.github.setReviewers(userId, projectId, repoId, number, body.add ?? [], body.remove ?? []);
   }
 
   @Post("projects/:projectId/github/repos/:repoId/pulls/:number/threads/:threadId/resolve")

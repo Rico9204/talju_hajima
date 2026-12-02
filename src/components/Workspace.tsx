@@ -66,6 +66,7 @@ const SlidesEditorModal = lazy(() => import("./SlidesEditorModal"));
 const HwpxEditorModal = lazy(() => import("./HwpxEditorModal"));
 const PresentationModal = lazy(() => import("./PresentationModal"));
 import { isPresentationFile } from "./PresentationModal";
+import GithubMark from "./GithubMark";
 
 // 앱 안에서 함께 편집하는 파일 종류: 문서(.rtdoc), 슬라이드(.slides)
 type CollabFileKind = "doc" | "slides" | "hwpx";
@@ -1510,11 +1511,12 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
             <button
               type="button"
               onClick={() => navigate("/workspace?view=review")}
-              title="연결한 깃허브 저장소의 PR을 보고 리뷰해요"
+              title="깃허브 저장소를 연결해 PR을 보고 코드 리뷰를 해요"
               className="flex items-center gap-1.5 text-xs font-600 px-2.5 py-1.5 rounded-lg border transition-all cursor-pointer hover:bg-[var(--secondary)]"
               style={{ borderColor: "var(--border)", color: "var(--foreground)" }}
             >
-              <span>🔀 코드 리뷰</span>
+              <GithubMark size={14} />
+              <span>깃허브 연동</span>
               {reviewRequests > 0 && <span className="text-[10px] font-700 min-w-4 h-4 px-1 rounded-full flex items-center justify-center" style={{ background: "#dc2626", color: "#fff" }} title={`내게 요청된 리뷰 ${reviewRequests}개`} aria-label={`내게 요청된 리뷰 ${reviewRequests}개`}>{reviewRequests}</span>}
             </button>
           )}
