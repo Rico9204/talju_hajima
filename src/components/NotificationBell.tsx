@@ -5,12 +5,13 @@ import { useAuth } from "../context/AuthContext";
 import { BOARD_NOTICE_PATH, useNotifications } from "../context/NotificationContext";
 import type { AppNotification } from "../api/types";
 import { githubHeadline, githubNotificationPath, isGithubNotification } from "../lib/githubNotifications";
+import GithubMark from "./GithubMark";
 
 // 화면 오른쪽 위의 전체 알림 종: 관리자 공지(공지 기간 동안 계속 조회 — 팝업을 닫거나 "다시 보지 않기"를 눌러도 남는다)와
 // 게시판 공지사항(운영자가 쓰면 사용자 전체에게)을 한 목록으로 보여 준다. 읽지 않은 것은 점과 숫자로 표시한다.
 const formatDate = (iso: string) => new Date(iso).toLocaleDateString("ko-KR", { month: "2-digit", day: "2-digit" });
 const formatDay = (day: string) => `${day.slice(0, 4)}.${day.slice(5, 7)}.${day.slice(8, 10)}`;
-const kindLabel = (item: AppNotification) => (item.kind === "announcement" ? "관리자 공지" : item.kind === "github" ? "코드 리뷰" : "게시판 공지");
+const kindLabel = (item: AppNotification) => (item.kind === "announcement" ? "관리자 공지" : item.kind === "github" ? "깃허브" : "게시판 공지");
 const kindStyle = (item: AppNotification) =>
   item.kind === "announcement" ? { background: "#f59e0b22", color: "#b45309" }
   : item.kind === "github" ? { background: "color-mix(in srgb, var(--primary) 14%, transparent)", color: "var(--primary-text)" }
@@ -80,7 +81,7 @@ export default function NotificationBell() {
                           <span className="w-2 h-2 rounded-full shrink-0 mt-1.5" style={{ background: item.read ? "transparent" : "var(--primary)" }} aria-label={item.read ? undefined : "안 읽음"} />
                           <span className="flex-1 min-w-0">
                             <span className="flex items-center gap-1.5 mb-0.5">
-                              <span className="text-[10px] font-700 px-1.5 py-0.5 shrink-0" style={{ ...kindStyle(item), borderRadius: "20px" }}>{kindLabel(item)}</span>
+                              <span className="text-[10px] font-700 px-1.5 py-0.5 shrink-0" style={{ ...kindStyle(item), borderRadius: "20px" }}>{item.kind === "github" ? <span className="inline-flex items-center gap-1"><GithubMark size={10} />{kindLabel(item)}</span> : kindLabel(item)}</span>
                               <span className="text-[11px] truncate" style={{ color: "var(--muted-foreground)" }}>
                                 {item.kind === "announcement" && item.endDate ? `${formatDay(item.endDate)}까지` : formatDate(item.createdAt)}
                                 {isGithubNotification(item) && ` · ${item.github.projectName} · ${item.github.repo.split("/").pop()}`}
