@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { dataRepository } from "../api";
 import { isReviewRequestedFrom } from "./githubReview";
 
-// 이 프로젝트에 연결한 저장소들의 열린 PR 중 "내게 리뷰가 요청된" 수. 워크스페이스의 "🔀 코드 리뷰" 버튼 배지에 쓴다.
+// 이 프로젝트에 연결한 저장소들의 열린 PR 중 "내게 리뷰가 요청된" 수. 워크스페이스의 "깃허브 연동" 버튼 배지에 쓴다.
 // 깃허브 연동이 꺼져 있거나 계정을 연결하지 않았으면 0. 실패해도 조용히 0(배지는 보조 정보).
 // 웹훅이 오면 다시 센다. 저장소는 프로젝트당 5개까지라 요청은 많아야 몇 개다.
 export function useGithubReviewRequests(projectId: string | null | undefined): number {

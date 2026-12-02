@@ -42,7 +42,7 @@ export default function NotificationProvider({ children }: { children: ReactNode
           if (!n.read && !known.current.has(keyOf(n))) {
             if (isGithubNotification(n)) {
               const info = n.github;
-              notifyIfAway(`🔀 ${githubHeadline(info)}`, `#${info.prNumber} ${n.title}`, () => navigate(githubNotificationPath(info)));
+              notifyIfAway(`깃허브 · ${githubHeadline(info)}`, `#${info.prNumber} ${n.title}`, () => navigate(githubNotificationPath(info)));
               continue;
             }
             notifyIfAway(n.kind === "announcement" ? "📢 관리자 공지" : "📋 공지사항", n.title, () => { if (n.kind === "board_notice") navigate(BOARD_NOTICE_PATH); });
