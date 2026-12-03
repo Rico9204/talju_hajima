@@ -1,5 +1,6 @@
 import * as Y from "yjs";
-import { textHash } from "./collabCore.ts";
+import type { Awareness } from "y-protocols/awareness";
+import { textHash, type CursorUser } from "./collabCore.ts";
 import { decodeXmlEntities, escapeXml } from "./hwpx.ts";
 
 // HWPX 실시간 동시편집 데이터 모델 및 파서 / 직렬화 모듈.
@@ -2699,4 +2700,158 @@ export function prepareHwpxPackageEntries(
   }
 
   return newEntries;
+}
+
+export interface HwpxTableCellTarget {
+  row: number;
+  col: number;
+  endRow?: number;
+  endCol?: number;
+}
+
+export interface HwpxCursorInput {
+  blockId: string;
+  blockType: HwpxCollabBlock["type"];
+  anchorBlockId?: string | null;
+  anchor?: number | null;
+  head?: number | null;
+  tableCell?: HwpxTableCellTarget | null;
+}
+
+export interface HwpxRemoteCursor {
+  clientId: number;
+  user: CursorUser;
+  blockId: string;
+  blockType: HwpxCollabBlock["type"];
+  anchorBlockId: string;
+  anchor: number | null;
+  head: number | null;
+  tableCell: HwpxTableCellTarget | null;
+}
+
+interface RawHwpxCursor {
+  blockId?: unknown;
+  blockType?: unknown;
+  anchorBlockId?: unknown;
+  anchor?: unknown;
+  head?: unknown;
+  anchorRel?: unknown;
+  headRel?: unknown;
+  tableCell?: unknown;
+}
+
+function findHwpxTargetText(doc: Y.Doc, cursor: HwpxCursorInput): Y.Text | null {
+  const yBlocks = doc.getArray<Y.Map<unknown>>("hwpx_blocks").toArray();
+  const yBlock = yBlocks.find((b) => b.get("id") === cursor.blockId);
+  if (!yBlock) return null;
+
+  if (cursor.blockType === "paragraph") {
+    if (cursor.anchorBlockId && cursor.anchorBlockId !== cursor.blockId) return null;
+    const yText = yBlock.get("text");
+    if (!(yText instanceof Y.Text)) return null;
+    if (/<[a-z][\s\S]*>/i.test(yText.toString())) return null;
+    return yText;
+  }
+
+  if (cursor.blockType === "table" && cursor.tableCell) {
+    const yRows = yBlock.get("rows") as Y.Array<Y.Array<Y.Map<unknown>>> | undefined;
+    if (!yRows || cursor.tableCell.row < 0 || cursor.tableCell.row >= yRows.length) return null;
+    const yRow = yRows.get(cursor.tableCell.row);
+    if (!yRow || cursor.tableCell.col < 0 || cursor.tableCell.col >= yRow.length) return null;
+    const yCell = yRow.get(cursor.tableCell.col);
+    const yText = yCell?.get("text");
+    return yText instanceof Y.Text ? yText : null;
+  }
+
+  if (cursor.blockType === "shape") {
+    const yText = yBlock.get("text");
+    return yText instanceof Y.Text ? yText : null;
+  }
+
+  return null;
+}
+
+function resolveHwpxOffset(doc: Y.Doc, rel: unknown, fallback: unknown): number | null {
+  if (rel && typeof rel === "object") {
+    try {
+      const abs = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(rel), doc);
+      if (abs && typeof abs.index === "number") return abs.index;
+    } catch {
+      // ignore invalid or stale relative position
+    }
+  }
+  return typeof fallback === "number" && Number.isFinite(fallback) ? fallback : null;
+}
+
+function parseHwpxTableCell(raw: unknown): HwpxTableCellTarget | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.row !== "number" || typeof obj.col !== "number") return null;
+  const target: HwpxTableCellTarget = { row: obj.row, col: obj.col };
+  if (typeof obj.endRow === "number") target.endRow = obj.endRow;
+  if (typeof obj.endCol === "number") target.endCol = obj.endCol;
+  return target;
+}
+
+const VALID_BLOCK_TYPES = new Set<HwpxCollabBlock["type"]>(["paragraph", "table", "image", "shape", "equation", "chart"]);
+
+export function setHwpxCursor(doc: Y.Doc, awareness: Awareness, cursor: HwpxCursorInput | null): void {
+  if (!awareness.getLocalState()) return;
+  if (!cursor) {
+    awareness.setLocalStateField("hwpxCursor", null);
+    return;
+  }
+
+  let anchorRel: Record<string, unknown> | null = null;
+  let headRel: Record<string, unknown> | null = null;
+  if (typeof cursor.anchor === "number" && typeof cursor.head === "number") {
+    const yText = findHwpxTargetText(doc, cursor);
+    if (yText) {
+      const maxLen = yText.length;
+      const clampedAnchor = Math.max(0, Math.min(cursor.anchor, maxLen));
+      const clampedHead = Math.max(0, Math.min(cursor.head, maxLen));
+      anchorRel = Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(yText, clampedAnchor));
+      headRel = Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(yText, clampedHead));
+    }
+  }
+
+  awareness.setLocalStateField("hwpxCursor", {
+    blockId: cursor.blockId,
+    blockType: cursor.blockType,
+    anchorBlockId: cursor.anchorBlockId ?? cursor.blockId,
+    anchor: cursor.anchor ?? null,
+    head: cursor.head ?? null,
+    anchorRel,
+    headRel,
+    tableCell: cursor.tableCell ?? null,
+  });
+}
+
+export function getHwpxCursors(doc: Y.Doc, awareness: Awareness): HwpxRemoteCursor[] {
+  const result: HwpxRemoteCursor[] = [];
+  for (const [clientId, state] of awareness.getStates()) {
+    if (clientId === doc.clientID || !state) continue;
+    const user = state.user as CursorUser | undefined;
+    const raw = state.hwpxCursor as RawHwpxCursor | null | undefined;
+    if (!user || typeof user.name !== "string" || typeof user.color !== "string" || !raw) continue;
+    if (typeof raw.blockId !== "string" || typeof raw.blockType !== "string") continue;
+    if (!VALID_BLOCK_TYPES.has(raw.blockType as HwpxCollabBlock["type"])) continue;
+
+    const anchorBlockId = typeof raw.anchorBlockId === "string" ? raw.anchorBlockId : raw.blockId;
+    const anchor = resolveHwpxOffset(doc, raw.anchorRel, raw.anchor);
+    const head = resolveHwpxOffset(doc, raw.headRel, raw.head);
+    const tableCell = parseHwpxTableCell(raw.tableCell);
+
+    result.push({
+      clientId,
+      user,
+      blockId: raw.blockId,
+      blockType: raw.blockType as HwpxCollabBlock["type"],
+      anchorBlockId,
+      anchor,
+      head,
+      tableCell,
+    });
+  }
+  return result;
 }

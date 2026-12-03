@@ -1,5 +1,6 @@
 import * as Y from "yjs";
-import { textHash } from "./collabCore.ts";
+import type { Awareness } from "y-protocols/awareness";
+import { textHash, type CursorUser } from "./collabCore.ts";
 
 // 워크스페이스 "슬라이드"(.slides): 이 앱에서 여러 명이 함께 만드는 발표 자료. 파일 내용은 Yjs 문서 상태 그대로다.
 // 구조: slides(Y.Array) → 슬라이드(Y.Map: id, elements(Y.Array)) → 글상자(Y.Map: id, type "text", x·y·w·h(슬라이드
@@ -63,7 +64,10 @@ export function createSlide(withTitle = false): YMapAny {
 export function newSlidesBytes(): Uint8Array {
   const seed = new Y.Doc();
   seed.clientID = 1;
-  seed.getArray<YMapAny>(SLIDES_FIELD).push([createSlide(true)]);
+  const slide = createSlide(true);
+  seed.getArray<YMapAny>(SLIDES_FIELD).push([slide]);
+  slide.set("id", "slide-1");
+  slideElements(slide).get(0)?.set("id", "title-1");
   return Y.encodeStateAsUpdate(seed);
 }
 
@@ -82,4 +86,109 @@ export function slidesText(doc: Y.Doc): string {
 // "마지막으로 저장한 내용과 같은지" 비교하는 값(글자·위치·크기 포함).
 export function slidesKey(doc: Y.Doc): string {
   return textHash(JSON.stringify(doc.getArray(SLIDES_FIELD).toJSON()));
+}
+
+export interface SlideCursorInput {
+  slideId: string | null;
+  elementId: string | null;
+  editing?: boolean;
+  anchor?: number | null;
+  head?: number | null;
+}
+
+export interface SlideRemoteCursor {
+  clientId: number;
+  user: CursorUser;
+  slideId: string | null;
+  elementId: string | null;
+  editing: boolean;
+  anchor: number | null;
+  head: number | null;
+}
+
+interface RawSlideCursor {
+  slideId?: unknown;
+  elementId?: unknown;
+  editing?: unknown;
+  anchor?: unknown;
+  head?: unknown;
+  anchorRel?: unknown;
+  headRel?: unknown;
+}
+
+function findSlideText(doc: Y.Doc, slideId: string, elementId: string): Y.Text | null {
+  const slides = doc.getArray<YMapAny>(SLIDES_FIELD).toArray();
+  const slide = slides.find((s) => s.get("id") === slideId);
+  if (!slide) return null;
+  const elements = slideElements(slide);
+  if (!elements) return null;
+  const el = elements.toArray().find((item) => item.get("id") === elementId);
+  const ytext = el?.get("text");
+  return ytext instanceof Y.Text ? ytext : null;
+}
+
+function resolveSlideOffset(doc: Y.Doc, rel: unknown, fallback: unknown): number | null {
+  if (rel && typeof rel === "object") {
+    try {
+      const abs = Y.createAbsolutePositionFromRelativePosition(Y.createRelativePositionFromJSON(rel), doc);
+      if (abs && typeof abs.index === "number") return abs.index;
+    } catch {
+      // ignore invalid or stale relative position
+    }
+  }
+  return typeof fallback === "number" && Number.isFinite(fallback) ? fallback : null;
+}
+
+export function setSlideCursor(doc: Y.Doc, awareness: Awareness, cursor: SlideCursorInput | null): void {
+  if (!awareness.getLocalState()) return;
+  if (!cursor) {
+    awareness.setLocalStateField("slideCursor", null);
+    return;
+  }
+  let anchorRel: Record<string, unknown> | null = null;
+  let headRel: Record<string, unknown> | null = null;
+  if (cursor.editing && cursor.slideId && cursor.elementId && typeof cursor.anchor === "number" && typeof cursor.head === "number") {
+    const ytext = findSlideText(doc, cursor.slideId, cursor.elementId);
+    if (ytext) {
+      const maxLen = ytext.length;
+      const clampedAnchor = Math.max(0, Math.min(cursor.anchor, maxLen));
+      const clampedHead = Math.max(0, Math.min(cursor.head, maxLen));
+      anchorRel = Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(ytext, clampedAnchor));
+      headRel = Y.relativePositionToJSON(Y.createRelativePositionFromTypeIndex(ytext, clampedHead));
+    }
+  }
+  awareness.setLocalStateField("slideCursor", {
+    slideId: cursor.slideId,
+    elementId: cursor.elementId,
+    editing: Boolean(cursor.editing),
+    anchor: cursor.anchor ?? null,
+    head: cursor.head ?? null,
+    anchorRel,
+    headRel,
+  });
+}
+
+export function getSlideCursors(doc: Y.Doc, awareness: Awareness): SlideRemoteCursor[] {
+  const result: SlideRemoteCursor[] = [];
+  for (const [clientId, state] of awareness.getStates()) {
+    if (clientId === doc.clientID || !state) continue;
+    const user = state.user as CursorUser | undefined;
+    const raw = state.slideCursor as RawSlideCursor | null | undefined;
+    if (!user || typeof user.name !== "string" || typeof user.color !== "string" || !raw) continue;
+    const slideId = typeof raw.slideId === "string" ? raw.slideId : null;
+    const elementId = typeof raw.elementId === "string" ? raw.elementId : null;
+    const editing = Boolean(raw.editing);
+    const anchor = editing ? resolveSlideOffset(doc, raw.anchorRel, raw.anchor) : null;
+    const head = editing ? resolveSlideOffset(doc, raw.headRel, raw.head) : null;
+    result.push({
+      clientId,
+      user,
+      slideId,
+      elementId,
+      editing,
+      anchor,
+      head,
+    });
+  }
+  return result;
 }

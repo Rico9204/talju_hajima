@@ -22,11 +22,15 @@ if (typeof window !== "undefined") {
 import type { WorkspaceFile } from "../api/types";
 import EditorAvatars from "./EditorAvatars";
 import type { CollabEditor, CollabMode, CollabPresence } from "../lib/collab";
+import type { CursorUser } from "../lib/collabCore";
 import { useCollabFile } from "../lib/useCollabFile";
 import {
   extractBlocksFromYDoc,
   extractHwpxImageMap,
+  getHwpxCursors,
+  setHwpxCursor,
   HwpxCollabBlock,
+  type HwpxRemoteCursor,
   HwpxTableCell,
   HwpxImageBlock,
   HwpxChartBlock,
@@ -1033,6 +1037,404 @@ function HwpxSvgChart({ chart }: { chart: HwpxChartBlock }) {
   );
 }
 
+interface HwpxParagraphSliceCursor {
+  clientId: number;
+  user: CursorUser;
+  selStart: number | null;
+  selEnd: number | null;
+  caretOffset: number | null;
+}
+
+function resolveParagraphSliceCursors(
+  remoteCursors: HwpxRemoteCursor[],
+  blocks: HwpxCollabBlock[],
+  block: HwpxParagraphBlock,
+  idx: number,
+  sliceStart?: number,
+  sliceEnd?: number,
+): HwpxParagraphSliceCursor[] {
+  const fullLen = (block.text || "").length;
+  const segStart = sliceStart ?? 0;
+  const segEnd = sliceEnd ?? fullLen;
+  const segLen = Math.max(0, segEnd - segStart);
+  const result: HwpxParagraphSliceCursor[] = [];
+
+  for (const c of remoteCursors) {
+    if (c.blockType !== "paragraph") continue;
+
+    if (c.anchorBlockId === c.blockId && c.blockId === block.id) {
+      if (c.anchor === null || c.head === null) {
+        if (segStart === 0) {
+          result.push({ clientId: c.clientId, user: c.user, selStart: null, selEnd: null, caretOffset: 0 });
+        }
+        continue;
+      }
+      const rawFrom = Math.min(c.anchor, c.head);
+      const rawTo = Math.max(c.anchor, c.head);
+      const localFrom = Math.max(0, rawFrom - segStart);
+      const localTo = Math.min(segLen, rawTo - segStart);
+      const hasRange = rawFrom < rawTo && localTo > localFrom;
+      const caretInSlice =
+        sliceEnd === undefined
+          ? c.head >= segStart && c.head <= segEnd
+          : c.head >= segStart && (c.head < segEnd || (c.head >= fullLen && segEnd >= fullLen));
+      if (!hasRange && !caretInSlice) continue;
+      result.push({
+        clientId: c.clientId,
+        user: c.user,
+        selStart: hasRange ? localFrom : null,
+        selEnd: hasRange ? localTo : null,
+        caretOffset: caretInSlice ? Math.max(0, Math.min(segLen, c.head - segStart)) : null,
+      });
+      continue;
+    }
+
+    if (c.anchorBlockId !== c.blockId) {
+      const aIdx = blocks.findIndex((b) => b.id === c.anchorBlockId);
+      const hIdx = blocks.findIndex((b) => b.id === c.blockId);
+      if (aIdx === -1 || hIdx === -1) continue;
+      const minIdx = Math.min(aIdx, hIdx);
+      const maxIdx = Math.max(aIdx, hIdx);
+      if (idx < minIdx || idx > maxIdx) continue;
+
+      const forward = aIdx < hIdx;
+      let pFrom = 0;
+      let pTo = fullLen;
+      let caretPos: number | null = null;
+      if (idx === aIdx) {
+        pFrom = forward ? (c.anchor ?? 0) : 0;
+        pTo = forward ? fullLen : (c.anchor ?? fullLen);
+      } else if (idx === hIdx) {
+        pFrom = forward ? 0 : (c.head ?? 0);
+        pTo = forward ? (c.head ?? 0) : fullLen;
+        caretPos = c.head;
+      }
+
+      const localFrom = Math.max(0, pFrom - segStart);
+      const localTo = Math.min(segLen, pTo - segStart);
+      const hasRange = pTo > pFrom && localTo > localFrom;
+      const caretInSlice =
+        caretPos !== null &&
+        (sliceEnd === undefined
+          ? caretPos >= segStart && caretPos <= segEnd
+          : caretPos >= segStart && (caretPos < segEnd || (caretPos >= fullLen && segEnd >= fullLen)));
+      if (!hasRange && !caretInSlice) continue;
+      result.push({
+        clientId: c.clientId,
+        user: c.user,
+        selStart: hasRange ? localFrom : null,
+        selEnd: hasRange ? localTo : null,
+        caretOffset: caretInSlice && caretPos !== null ? Math.max(0, Math.min(segLen, caretPos - segStart)) : null,
+      });
+    }
+  }
+
+  return result;
+}
+
+function HwpxRemoteObjectBadges({ cursors, inside = false }: { cursors: HwpxRemoteCursor[]; inside?: boolean }) {
+  if (cursors.length === 0) return null;
+  return (
+    <div
+      aria-hidden="true"
+      className={`pointer-events-none absolute left-0 ${inside ? "top-0 z-[5]" : "-top-5 z-30"} flex items-center gap-1`}
+    >
+      {cursors.map((c) => (
+        <span
+          key={`obj-badge-${c.clientId}`}
+          className={`px-1.5 py-0.5 ${inside ? "rounded-br text-[9px]" : "rounded text-[10px]"} font-sans font-bold leading-none text-white whitespace-nowrap shadow-xs`}
+          style={{ backgroundColor: c.user.color }}
+        >
+          {c.user.name}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function HwpxTextSelectionOverlay({
+  value,
+  cursors,
+  className,
+  style,
+  verticalCenter = false,
+  showLabel = true,
+}: {
+  value: string;
+  cursors: Array<{ clientId: number; user: CursorUser; anchor: number; head: number }>;
+  className: string;
+  style?: React.CSSProperties;
+  verticalCenter?: boolean;
+  showLabel?: boolean;
+}) {
+  if (cursors.length === 0) return null;
+  const clamp = (n: number) => Math.max(0, Math.min(n, value.length));
+  const list = cursors.map((c) => ({
+    ...c,
+    from: clamp(Math.min(c.anchor, c.head)),
+    to: clamp(Math.max(c.anchor, c.head)),
+    at: clamp(c.head),
+  }));
+  const points = [...new Set([0, value.length, ...list.flatMap((c) => [c.from, c.to, c.at])])].sort((a, b) => a - b);
+  const parts: ReactNode[] = [];
+  points.forEach((point, i) => {
+    for (const c of list) {
+      if (c.at !== point) continue;
+      parts.push(
+        <span key={`hc-${c.clientId}`} className="relative" style={{ borderLeft: `2px solid ${c.user.color}`, marginLeft: -1, marginRight: -1 }}>
+          {showLabel && (
+            <span
+              className="absolute left-[-2px] bottom-full px-1 rounded-t rounded-br whitespace-nowrap font-sans font-bold text-[9px] leading-[12px] text-white"
+              style={{ backgroundColor: c.user.color }}
+            >
+              {c.user.name}
+            </span>
+          )}
+        </span>,
+      );
+    }
+    const next = points[i + 1];
+    if (next === undefined) return;
+    const owner = list.find((c) => c.from <= point && next <= c.to && c.from < c.to);
+    const slice = value.slice(point, next);
+    parts.push(owner ? <span key={`hs-${point}`} style={{ backgroundColor: `${owner.user.color}40` }}>{slice}</span> : slice);
+  });
+
+  return (
+    <div
+      aria-hidden="true"
+      className={`pointer-events-none absolute inset-0 overflow-hidden z-[3] ${verticalCenter ? "flex items-center" : ""}`}
+    >
+      <div className={className} style={{ ...style, color: "transparent", backgroundColor: "transparent" }}>
+        {parts}
+        {"\u200b"}
+      </div>
+    </div>
+  );
+}
+
+function HwpxParagraphRemoteCursors({
+  wrapRef,
+  pRef,
+  cursors,
+  scale,
+  textKey,
+}: {
+  wrapRef: React.RefObject<HTMLDivElement | null>;
+  pRef: React.RefObject<HTMLParagraphElement | null>;
+  cursors: HwpxParagraphSliceCursor[];
+  scale: number;
+  textKey: string;
+}) {
+  const [rects, setRects] = useState<{
+    selections: Array<{ key: string; left: number; top: number; width: number; height: number; color: string }>;
+    carets: Array<{ key: string; left: number; top: number; height: number; color: string; name: string }>;
+  }>({ selections: [], carets: [] });
+
+  const measure = useCallback(() => {
+    const wrap = wrapRef.current;
+    const pEl = pRef.current;
+    if (!wrap || !pEl || cursors.length === 0) {
+      setRects((prev) => (prev.selections.length === 0 && prev.carets.length === 0 ? prev : { selections: [], carets: [] }));
+      return;
+    }
+    const safeScale = scale > 0 ? scale : 1;
+    const wrapRect = wrap.getBoundingClientRect();
+    const pRect = pEl.getBoundingClientRect();
+    const nextSelections: Array<{ key: string; left: number; top: number; width: number; height: number; color: string }> = [];
+    const nextCarets: Array<{ key: string; left: number; top: number; height: number; color: string; name: string }> = [];
+
+    for (const c of cursors) {
+      if (c.selStart !== null && c.selEnd !== null && c.selEnd > c.selStart) {
+        try {
+          const startPos = resolveNodeAndOffset(pEl, c.selStart);
+          const endPos = resolveNodeAndOffset(pEl, c.selEnd);
+          const selRange = document.createRange();
+          selRange.setStart(startPos.node, startPos.offset);
+          selRange.setEnd(endPos.node, endPos.offset);
+          Array.from(selRange.getClientRects()).forEach((r, ri) => {
+            if (r.height <= 0) return;
+            nextSelections.push({
+              key: `sel-${c.clientId}-${ri}`,
+              left: (r.left - wrapRect.left) / safeScale,
+              top: (r.top - wrapRect.top) / safeScale,
+              width: Math.max(2, r.width / safeScale),
+              height: r.height / safeScale,
+              color: c.user.color,
+            });
+          });
+        } catch {
+          // ignore range measurement error
+        }
+      }
+
+      if (c.caretOffset !== null) {
+        try {
+          const pos = resolveNodeAndOffset(pEl, c.caretOffset);
+          const caretRange = document.createRange();
+          caretRange.setStart(pos.node, pos.offset);
+          caretRange.collapse(true);
+
+          let measured: { left: number; top: number; height: number } | null = null;
+          const goodRect = Array.from(caretRange.getClientRects()).find((r) => r.height > 0);
+          if (goodRect) {
+            measured = {
+              left: (goodRect.left - wrapRect.left) / safeScale,
+              top: (goodRect.top - wrapRect.top) / safeScale,
+              height: goodRect.height / safeScale,
+            };
+          } else if (pos.node.nodeType === Node.TEXT_NODE) {
+            const tn = pos.node as Text;
+            if (pos.offset < tn.length) {
+              const probe = document.createRange();
+              probe.setStart(tn, pos.offset);
+              probe.setEnd(tn, pos.offset + 1);
+              const pr = Array.from(probe.getClientRects()).find((r) => r.height > 0);
+              if (pr) {
+                measured = {
+                  left: (pr.left - wrapRect.left) / safeScale,
+                  top: (pr.top - wrapRect.top) / safeScale,
+                  height: pr.height / safeScale,
+                };
+              }
+            } else if (pos.offset > 0) {
+              const probe = document.createRange();
+              probe.setStart(tn, pos.offset - 1);
+              probe.setEnd(tn, pos.offset);
+              const pr = Array.from(probe.getClientRects()).find((r) => r.height > 0);
+              if (pr) {
+                measured = {
+                  left: (pr.right - wrapRect.left) / safeScale,
+                  top: (pr.top - wrapRect.top) / safeScale,
+                  height: pr.height / safeScale,
+                };
+              }
+            }
+          }
+
+          if (!measured) {
+            const style = window.getComputedStyle(pEl);
+            const padLeft = parseFloat(style.paddingLeft) || 0;
+            const padRight = parseFloat(style.paddingRight) || 0;
+            const padTop = parseFloat(style.paddingTop) || 0;
+            const indent = parseFloat(style.textIndent) || 0;
+            const fontSize = parseFloat(style.fontSize) || 13.33;
+            const lh = parseFloat(style.lineHeight) || fontSize * 1.5;
+            const relLeft = (pRect.left - wrapRect.left) / safeScale;
+            const relWidth = pRect.width / safeScale;
+            const relTop = (pRect.top - wrapRect.top) / safeScale;
+            const align = style.textAlign;
+            const x =
+              align === "center"
+                ? relLeft + relWidth / 2
+                : align === "right"
+                  ? relLeft + relWidth - padRight
+                  : relLeft + padLeft + indent;
+            measured = {
+              left: x,
+              top: relTop + padTop,
+              height: lh,
+            };
+          }
+
+          nextCarets.push({
+            key: `caret-${c.clientId}`,
+            left: measured.left,
+            top: measured.top,
+            height: Math.max(12, measured.height),
+            color: c.user.color,
+            name: c.user.name,
+          });
+        } catch {
+          // ignore caret measurement error
+        }
+      }
+    }
+
+    setRects((prev) => {
+      const sameSelections =
+        prev.selections.length === nextSelections.length &&
+        prev.selections.every((s, i) => {
+          const n = nextSelections[i];
+          return (
+            s.key === n.key &&
+            s.color === n.color &&
+            Math.abs(s.left - n.left) < 0.1 &&
+            Math.abs(s.top - n.top) < 0.1 &&
+            Math.abs(s.width - n.width) < 0.1 &&
+            Math.abs(s.height - n.height) < 0.1
+          );
+        });
+      const sameCarets =
+        prev.carets.length === nextCarets.length &&
+        prev.carets.every((c, i) => {
+          const n = nextCarets[i];
+          return (
+            c.key === n.key &&
+            c.color === n.color &&
+            c.name === n.name &&
+            Math.abs(c.left - n.left) < 0.1 &&
+            Math.abs(c.top - n.top) < 0.1 &&
+            Math.abs(c.height - n.height) < 0.1
+          );
+        });
+      if (sameSelections && sameCarets) return prev;
+      return { selections: nextSelections, carets: nextCarets };
+    });
+  }, [wrapRef, pRef, cursors, scale]);
+
+  useLayoutEffect(() => {
+    measure();
+  }, [measure, textKey]);
+
+  useEffect(() => {
+    const pEl = pRef.current;
+    if (!pEl || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => measure());
+    ro.observe(pEl);
+    return () => ro.disconnect();
+  }, [pRef, measure]);
+
+  if (rects.selections.length === 0 && rects.carets.length === 0) return null;
+
+  return (
+    <div contentEditable={false} aria-hidden="true" className="absolute inset-0 pointer-events-none select-none z-20">
+      {rects.selections.map((s) => (
+        <div
+          key={s.key}
+          className="absolute rounded-[1px]"
+          style={{
+            left: `${s.left}px`,
+            top: `${s.top}px`,
+            width: `${s.width}px`,
+            height: `${s.height}px`,
+            backgroundColor: `${s.color}38`,
+          }}
+        />
+      ))}
+      {rects.carets.map((c) => (
+        <div
+          key={c.key}
+          className="absolute w-[2px]"
+          style={{
+            left: `${c.left}px`,
+            top: `${c.top}px`,
+            height: `${c.height}px`,
+            backgroundColor: c.color,
+          }}
+        >
+          <span
+            className="absolute left-[-2px] bottom-full px-1 rounded-t rounded-br whitespace-nowrap font-sans font-bold text-[10px] leading-[14px] text-white shadow-xs"
+            style={{ backgroundColor: c.color }}
+          >
+            {c.name}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ContentEditableParagraph({
   block,
   idx,
@@ -1043,6 +1445,8 @@ function ContentEditableParagraph({
   showParaMarks,
   inlineFlow,
   isCrossSelecting,
+  remoteCursors,
+  zoomScale = 1,
   onSelect,
   onChangeText,
   onSplit,
@@ -1062,6 +1466,8 @@ function ContentEditableParagraph({
   showParaMarks: boolean;
   inlineFlow?: boolean;
   isCrossSelecting?: boolean;
+  remoteCursors?: HwpxParagraphSliceCursor[];
+  zoomScale?: number;
   onSelect: () => void;
   onChangeText: (text: string) => void;
   onSplit: (before: string, after: string) => void;
@@ -1072,6 +1478,7 @@ function ContentEditableParagraph({
   onDragStart?: (idx: number) => void;
   onDragEnd?: () => void;
 }) {
+  const wrapRef = useRef<HTMLDivElement>(null);
   const pRef = useRef<HTMLParagraphElement>(null);
   const isComposingRef = useRef(false);
   const isSliced = sliceStart !== undefined || sliceEnd !== undefined;
@@ -1277,7 +1684,7 @@ function ContentEditableParagraph({
   };
 
   return (
-    <div className={inlineFlow ? "inline relative group" : "w-full relative group"}>
+    <div ref={wrapRef} className={inlineFlow ? "inline relative group" : "w-full relative group"}>
       {/* 문단 좌측 드래그 핸들 (호버 시 표시, 드래그하여 문단 순서 이동) */}
       <button
         type="button"
@@ -1307,6 +1714,7 @@ function ContentEditableParagraph({
         ref={pRef}
         contentEditable={isCrossSelecting ? undefined : true}
         data-block-idx={idx}
+        data-slice-start={sliceStart ?? 0}
         suppressContentEditableWarning={true}
         spellCheck={false}
         onFocus={onSelect}
@@ -1399,6 +1807,15 @@ function ContentEditableParagraph({
           overflowWrap: "break-word",
         }}
       />
+      {remoteCursors && remoteCursors.length > 0 && (
+        <HwpxParagraphRemoteCursors
+          wrapRef={wrapRef}
+          pRef={pRef}
+          cursors={remoteCursors}
+          scale={zoomScale}
+          textKey={displayText}
+        />
+      )}
     </div>
   );
 }
@@ -1966,6 +2383,7 @@ function HwpxEditorModalInner({
 
   const {
     doc,
+    awareness,
     status,
     statusText,
     error,
@@ -2667,6 +3085,199 @@ function HwpxEditorModalInner({
     };
   }, [undoManager]);
 
+  const [remoteCursors, setRemoteCursors] = useState<HwpxRemoteCursor[]>([]);
+  const blocksRef = useRef(blocks);
+  blocksRef.current = blocks;
+  const selectedIdxRef = useRef(selectedIdx);
+  selectedIdxRef.current = selectedIdx;
+  const activeTableCellRef = useRef(activeTableCell);
+  activeTableCellRef.current = activeTableCell;
+  const tableCellSelectionRef = useRef(tableCellSelection);
+  tableCellSelectionRef.current = tableCellSelection;
+  const isCrossSelectingRef = useRef(isCrossSelecting);
+  isCrossSelectingRef.current = isCrossSelecting;
+
+  const syncLocalCursor = useCallback(() => {
+    const curBlocks = blocksRef.current;
+    const curSelectedIdx = selectedIdxRef.current;
+    const curActiveCell = activeTableCellRef.current;
+    const curTableSel = tableCellSelectionRef.current;
+    const activeEl = document.activeElement;
+    const root = canvasRef.current;
+
+    // 1. 표 셀 input 포커스 중
+    if (activeEl instanceof HTMLInputElement && root?.contains(activeEl)) {
+      const cellEl = activeEl.closest<HTMLElement>('[data-hwpx-cell="true"]');
+      const blockEl = activeEl.closest<HTMLElement>("[data-block-idx]");
+      if (cellEl && blockEl) {
+        const bIdx = Number(blockEl.getAttribute("data-block-idx"));
+        const blk = !isNaN(bIdx) ? curBlocks[bIdx] : undefined;
+        const row = Number(cellEl.getAttribute("data-row-idx"));
+        const col = Number(cellEl.getAttribute("data-col-idx"));
+        if (blk && blk.type === "table" && !isNaN(row) && !isNaN(col)) {
+          const backward = activeEl.selectionDirection === "backward";
+          const anchor = backward ? (activeEl.selectionEnd ?? 0) : (activeEl.selectionStart ?? 0);
+          const head = backward ? (activeEl.selectionStart ?? 0) : (activeEl.selectionEnd ?? 0);
+          const hasRangeSel = curTableSel && curTableSel.blockIdx === bIdx;
+          setHwpxCursor(doc, awareness, {
+            blockId: blk.id,
+            blockType: "table",
+            anchor,
+            head,
+            tableCell: {
+              row: hasRangeSel ? curTableSel.startRow : row,
+              col: hasRangeSel ? curTableSel.startCol : col,
+              ...(hasRangeSel ? { endRow: curTableSel.endRow, endCol: curTableSel.endCol } : {}),
+            },
+          });
+          return;
+        }
+      }
+    }
+
+    // 2. 표 셀 범위 블록 선택(input 비활성)
+    if (curTableSel) {
+      const tbl = curBlocks[curTableSel.blockIdx];
+      if (tbl?.type === "table") {
+        setHwpxCursor(doc, awareness, {
+          blockId: tbl.id,
+          blockType: "table",
+          anchor: null,
+          head: null,
+          tableCell: {
+            row: curTableSel.startRow,
+            col: curTableSel.startCol,
+            endRow: curTableSel.endRow,
+            endCol: curTableSel.endCol,
+          },
+        });
+        return;
+      }
+    }
+
+    // 3. 도형 글상자 textarea 포커스 중
+    if (activeEl instanceof HTMLTextAreaElement && root?.contains(activeEl)) {
+      const shapeEl = activeEl.closest<HTMLElement>('[data-block-type="shape"]');
+      if (shapeEl) {
+        const bIdx = Number(shapeEl.getAttribute("data-block-idx"));
+        const blk = !isNaN(bIdx) ? curBlocks[bIdx] : undefined;
+        if (blk && blk.type === "shape") {
+          const backward = activeEl.selectionDirection === "backward";
+          const anchor = backward ? (activeEl.selectionEnd ?? 0) : (activeEl.selectionStart ?? 0);
+          const head = backward ? (activeEl.selectionStart ?? 0) : (activeEl.selectionEnd ?? 0);
+          setHwpxCursor(doc, awareness, {
+            blockId: blk.id,
+            blockType: "shape",
+            anchor,
+            head,
+          });
+          return;
+        }
+      }
+    }
+
+    // 4. 문단(단일 또는 다중 문단) DOM Selection
+    const sel = window.getSelection();
+    if (root && sel && sel.rangeCount > 0 && sel.anchorNode && root.contains(sel.anchorNode)) {
+      const cross = getCrossParagraphSelection();
+      if (cross && (isCrossSelectingRef.current || root.contains(activeEl))) {
+        const anchorBlock = curBlocks[cross.startIdx];
+        const headBlock = curBlocks[cross.endIdx];
+        if (anchorBlock?.type === "paragraph" && headBlock?.type === "paragraph") {
+          const startP = root.querySelector<HTMLElement>(`[data-block-type="paragraph"] p[data-block-idx="${cross.startIdx}"]`);
+          const endP = root.querySelector<HTMLElement>(`[data-block-type="paragraph"] p[data-block-idx="${cross.endIdx}"]`);
+          const startSlice = Number(startP?.getAttribute("data-slice-start") || "0") || 0;
+          const endSlice = Number(endP?.getAttribute("data-slice-start") || "0") || 0;
+          setHwpxCursor(doc, awareness, {
+            blockId: headBlock.id,
+            blockType: "paragraph",
+            anchorBlockId: anchorBlock.id,
+            anchor: cross.startOffset + startSlice,
+            head: cross.endOffset + endSlice,
+          });
+          return;
+        }
+      }
+
+      const anchorEl = sel.anchorNode.nodeType === Node.ELEMENT_NODE ? (sel.anchorNode as HTMLElement) : sel.anchorNode.parentElement;
+      const pEl = anchorEl?.closest<HTMLElement>('[data-block-type="paragraph"] p[data-block-idx]');
+      if (pEl && root.contains(pEl) && (pEl === activeEl || pEl.contains(activeEl))) {
+        const bIdx = Number(pEl.getAttribute("data-block-idx"));
+        const blk = !isNaN(bIdx) ? curBlocks[bIdx] : undefined;
+        if (blk && blk.type === "paragraph") {
+          try {
+            const preAnchor = document.createRange();
+            preAnchor.selectNodeContents(pEl);
+            preAnchor.setEnd(sel.anchorNode, sel.anchorOffset);
+            const anchorLocal = preAnchor.toString().length;
+
+            let headLocal = anchorLocal;
+            if (sel.focusNode && pEl.contains(sel.focusNode)) {
+              const preFocus = document.createRange();
+              preFocus.selectNodeContents(pEl);
+              preFocus.setEnd(sel.focusNode, sel.focusOffset);
+              headLocal = preFocus.toString().length;
+            }
+            const sliceOffset = Number(pEl.getAttribute("data-slice-start") || "0") || 0;
+            setHwpxCursor(doc, awareness, {
+              blockId: blk.id,
+              blockType: "paragraph",
+              anchorBlockId: blk.id,
+              anchor: anchorLocal + sliceOffset,
+              head: headLocal + sliceOffset,
+            });
+            return;
+          } catch {
+            // fallback below
+          }
+        }
+      }
+    }
+
+    // 5. 그 외 선택된 블록 (그림·도형·수식·차트·표·문단)
+    if (curSelectedIdx >= 0 && curBlocks[curSelectedIdx]) {
+      const b = curBlocks[curSelectedIdx];
+      setHwpxCursor(doc, awareness, {
+        blockId: b.id,
+        blockType: b.type,
+        anchor: null,
+        head: null,
+        tableCell:
+          b.type === "table" && curActiveCell && curActiveCell.blockIdx === curSelectedIdx
+            ? { row: curActiveCell.row, col: curActiveCell.col }
+            : null,
+      });
+      return;
+    }
+
+    setHwpxCursor(doc, awareness, null);
+  }, [doc, awareness]);
+
+  const scheduleCursorSync = useCallback(() => {
+    requestAnimationFrame(() => syncLocalCursor());
+  }, [syncLocalCursor]);
+
+  useEffect(() => {
+    const syncCursors = () => setRemoteCursors(getHwpxCursors(doc, awareness));
+    syncCursors();
+    awareness.on("change", syncCursors);
+    return () => awareness.off("change", syncCursors);
+  }, [doc, awareness]);
+
+  useEffect(() => {
+    const onSelectionChange = () => syncLocalCursor();
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => document.removeEventListener("selectionchange", onSelectionChange);
+  }, [syncLocalCursor]);
+
+  useEffect(() => {
+    syncLocalCursor();
+  }, [syncLocalCursor, selectedIdx, activeTableCell, tableCellSelection, blocks]);
+
+  useEffect(() => {
+    return () => setHwpxCursor(doc, awareness, null);
+  }, [doc, awareness]);
+
   // Yjs CRDT 변경 시 로컬 블록 상태 동기화
   useEffect(() => {
     const onUpdate = () => {
@@ -2674,10 +3285,11 @@ function HwpxEditorModalInner({
       setBlocks(nextBlocks);
       setMemos(extractMemosFromYDoc(doc));
       setSelectedIdx((cur) => (nextBlocks.length === 0 ? 0 : Math.min(cur, nextBlocks.length - 1)));
+      setRemoteCursors(getHwpxCursors(doc, awareness));
     };
     doc.on("update", onUpdate);
     return () => { doc.off("update", onUpdate); };
-  }, [doc, extractMemosFromYDoc]);
+  }, [doc, awareness, extractMemosFromYDoc]);
 
   const formatMemoTimestamp = () => {
     const d = new Date();
@@ -15225,6 +15837,9 @@ function HwpxEditorModalInner({
               onBeforeInput={(e) => {
                 if (isCrossSelecting) e.preventDefault();
               }}
+              onInputCapture={scheduleCursorSync}
+              onKeyUpCapture={scheduleCursorSync}
+              onMouseUpCapture={scheduleCursorSync}
               onKeyDownCapture={(e) => {
                 if (pendingDrawShape && e.key === "Escape") {
                   e.preventDefault();
@@ -15539,6 +16154,8 @@ function HwpxEditorModalInner({
                                     showParaMarks={showParaMarks}
                                     inlineFlow={isInlinePara}
                                     isCrossSelecting={isCrossSelecting}
+                                    remoteCursors={resolveParagraphSliceCursors(remoteCursors, blocks, block, idx, sliceStart, sliceEnd)}
+                                    zoomScale={showPageOutline ? zoomPercent / 100 : 1}
                                     onSelect={() => {
                                       if (!justFinishedCrossDragRef.current) setSelectedIdx(idx);
                                     }}
@@ -15570,6 +16187,9 @@ function HwpxEditorModalInner({
                       }
 
                       if (block.type === "table") {
+                        const tableRemoteCursors = remoteCursors.filter((c) => c.blockId === block.id);
+                        const tableObjCursors = tableRemoteCursors.filter((c) => !c.tableCell);
+                        const tableObjColor = tableObjCursors[0]?.user.color;
                         const currentOffset = dragOffsets[idx] || { x: block.offsetX || 0, y: block.offsetY || 0 };
                         const isMoved = currentOffset.x !== 0 || currentOffset.y !== 0;
                         const currentWidthPct = dragResize[idx]?.widthPercent ?? block.widthPercent ?? 100;
@@ -15642,10 +16262,17 @@ function HwpxEditorModalInner({
                               marginLeft: block.marginLeftMm ? `${block.marginLeftMm * 3.78}px` : 0,
                               marginRight: block.marginRightMm ? `${block.marginRightMm * 3.78}px` : "auto",
                               width: tblWidth,
+                              ...(tableObjColor
+                                ? {
+                                    outline: isSelected ? undefined : `2px solid ${tableObjColor}`,
+                                    boxShadow: isSelected ? `0 0 0 2px ${tableObjColor}` : undefined,
+                                  }
+                                : {}),
                             }}
                             className={`hwpx-resizable-box my-2 py-1 relative group/tbl cursor-default select-none ${isSelected ? "ring-1 ring-blue-500 rounded shadow-md" : ""
                               }`}
                           >
+                            {tableObjCursors.length > 0 && <HwpxRemoteObjectBadges cursors={tableObjCursors} />}
                             {renderDropIndicator()}
                             {/* 8방향 선택 조절점 핸들 (끝부분 잡고 드래그하여 크기 조절) */}
                             {isSelected && (
@@ -15964,6 +16591,45 @@ function HwpxEditorModalInner({
                                           yPlacement.nextRowIdx !== null
                                             ? cellYPlacements[yPlacement.nextRowIdx]?.[cIdx]
                                             : undefined;
+                                        const cellRemoteCursors = tableRemoteCursors.filter((c) => {
+                                          if (!c.tableCell) return false;
+                                          const tc = c.tableCell;
+                                          const rMin = Math.min(tc.row, tc.endRow ?? tc.row);
+                                          const rMax = Math.max(tc.row, tc.endRow ?? tc.row);
+                                          const cMin = Math.min(tc.col, tc.endCol ?? tc.col);
+                                          const cMax = Math.max(tc.col, tc.endCol ?? tc.col);
+                                          return !(rIdx + rSpan - 1 < rMin || rIdx > rMax || cIdx + cSpan - 1 < cMin || cIdx > cMax);
+                                        });
+                                        const activeCellRemoteCursors = cellRemoteCursors.filter(
+                                          (c) => c.tableCell && c.tableCell.row === rIdx && c.tableCell.col === cIdx,
+                                        );
+                                        const cellTextCursors = activeCellRemoteCursors
+                                          .filter((c) => c.anchor !== null && c.head !== null)
+                                          .map((c) => ({ clientId: c.clientId, user: c.user, anchor: c.anchor!, head: c.head! }));
+                                        const cs = tableCellStyles[`${block.id}:${rIdx}:${cIdx}`];
+                                        const dec = cs ? [cs.underline ? "underline" : "", cs.strikethrough ? "line-through" : ""].filter(Boolean).join(" ") : "";
+                                        const cellInputStyle = cs
+                                          ? ({
+                                              fontFamily: cs.fontFamily,
+                                              fontSize: cs.sizePt ? `${cs.sizePt}pt` : undefined,
+                                              fontWeight: "normal",
+                                              textShadow: cs.bold ? "0.42px 0 0 currentColor, -0.15px 0 0 currentColor" : undefined,
+                                              fontStyle: cs.italic ? "italic" : undefined,
+                                              textDecoration: dec || undefined,
+                                              color: cs.color,
+                                              backgroundColor: cs.shadingColor,
+                                              textAlign: cs.align === "justify" ? "left" : cs.align,
+                                            } as React.CSSProperties)
+                                          : undefined;
+                                        const cellOverlayStyle = cs
+                                          ? ({
+                                              fontFamily: cs.fontFamily,
+                                              fontSize: cs.sizePt ? `${cs.sizePt}pt` : undefined,
+                                              fontWeight: "normal",
+                                              fontStyle: cs.italic ? "italic" : undefined,
+                                              textAlign: cs.align === "justify" ? "left" : cs.align,
+                                            } as React.CSSProperties)
+                                          : undefined;
 
                                         return (
                                           <div
@@ -16058,6 +16724,24 @@ function HwpxEditorModalInner({
                                                 {isActiveEndCell && <span className="w-1.5 h-1.5 rounded-full bg-red-600 ring-1 ring-white shadow-xs" />}
                                               </span>
                                             )}
+                                            {cellRemoteCursors.map((c) => {
+                                              const tc = c.tableCell!;
+                                              const isMultiCell =
+                                                (tc.endRow !== undefined && tc.endRow !== tc.row) ||
+                                                (tc.endCol !== undefined && tc.endCol !== tc.col);
+                                              return (
+                                                <span
+                                                  key={`rc-cell-${c.clientId}`}
+                                                  aria-hidden="true"
+                                                  className="pointer-events-none absolute inset-0 z-[3]"
+                                                  style={{
+                                                    boxShadow: `inset 0 0 0 2px ${c.user.color}`,
+                                                    backgroundColor: isMultiCell ? `${c.user.color}18` : undefined,
+                                                  }}
+                                                />
+                                              );
+                                            })}
+                                            {activeCellRemoteCursors.length > 0 && <HwpxRemoteObjectBadges cursors={activeCellRemoteCursors} inside />}
                                             <div
                                               data-col-resize-handle={cIdx + cSpan - 1}
                                               onPointerDown={(e) => e.stopPropagation()}
@@ -16199,111 +16883,108 @@ function HwpxEditorModalInner({
                                             >
                                               <div className="h-[2px] w-full bg-transparent group-hover/rowres:bg-blue-500/80 transition-colors" />
                                             </div>
-                                            <input
-                                              type="text"
-                                              value={cell.text}
-                                              onChange={(e) => updateTableCell(idx, rIdx, cIdx, e.target.value)}
-                                              onFocus={() => {
-                                                setSelectedIdx(idx);
-                                                setActiveTableCell({ blockIdx: idx, row: rIdx, col: cIdx });
-                                              }}
-                                              onKeyDown={(e) => {
-                                                if (e.key === "Escape" && tableCellSelection) { e.preventDefault(); setTableCellSelection(null); return; }
-                                                if (e.key === "F5") { e.preventDefault(); setTableCellSelection({ blockIdx: idx, startRow: rIdx, startCol: cIdx, endRow: rIdx, endCol: cIdx }); return; }
-                                                if (e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight")) {
-                                                  e.preventDefault();
-                                                  setTableCellSelection((prev) => {
-                                                    const base = prev && prev.blockIdx === idx ? prev : { blockIdx: idx, startRow: rIdx, startCol: cIdx, endRow: rIdx, endCol: cIdx };
-                                                    let nextRow = base.endRow;
-                                                    let nextCol = base.endCol;
-                                                    if (e.key === "ArrowUp") nextRow = Math.max(0, nextRow - 1);
-                                                    if (e.key === "ArrowDown") nextRow = Math.min(block.rows.length - 1, nextRow + 1);
-                                                    if (e.key === "ArrowLeft") nextCol = Math.max(0, nextCol - 1);
-                                                    if (e.key === "ArrowRight") nextCol = Math.min(row.length - 1, nextCol + 1);
-                                                    return { ...base, endRow: nextRow, endCol: nextCol };
-                                                  });
-                                                  return;
-                                                }
-                                                if ((e.key === "Delete" || e.key === "Backspace") && tableCellSelection && tableCellSelection.blockIdx === idx) { e.preventDefault(); deleteSelected(); return; }
-                                                if (e.key === "ArrowUp") {
-                                                  if (rIdx === 0) {
+                                            <div className="relative flex-1 min-w-0 flex items-center">
+                                              <input
+                                                type="text"
+                                                value={cell.text}
+                                                onChange={(e) => updateTableCell(idx, rIdx, cIdx, e.target.value)}
+                                                onFocus={() => {
+                                                  setSelectedIdx(idx);
+                                                  setActiveTableCell({ blockIdx: idx, row: rIdx, col: cIdx });
+                                                }}
+                                                onKeyDown={(e) => {
+                                                  if (e.key === "Escape" && tableCellSelection) { e.preventDefault(); setTableCellSelection(null); return; }
+                                                  if (e.key === "F5") { e.preventDefault(); setTableCellSelection({ blockIdx: idx, startRow: rIdx, startCol: cIdx, endRow: rIdx, endCol: cIdx }); return; }
+                                                  if (e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown" || e.key === "ArrowLeft" || e.key === "ArrowRight")) {
                                                     e.preventDefault();
-                                                    const rect = (e.target as HTMLElement).getBoundingClientRect();
-                                                    navigateToPrevParagraph(idx, rect.left);
-                                                  } else {
-                                                    const tableEl = (e.target as HTMLElement).closest("[data-hwpx-table]");
-                                                    const targetInput = tableEl?.querySelector(`[data-row-idx="${rIdx - 1}"][data-col-idx="${cIdx}"] input`) as HTMLInputElement | null;
-                                                    if (targetInput) {
-                                                      e.preventDefault();
-                                                      targetInput.focus();
-                                                    }
+                                                    setTableCellSelection((prev) => {
+                                                      const base = prev && prev.blockIdx === idx ? prev : { blockIdx: idx, startRow: rIdx, startCol: cIdx, endRow: rIdx, endCol: cIdx };
+                                                      let nextRow = base.endRow;
+                                                      let nextCol = base.endCol;
+                                                      if (e.key === "ArrowUp") nextRow = Math.max(0, nextRow - 1);
+                                                      if (e.key === "ArrowDown") nextRow = Math.min(block.rows.length - 1, nextRow + 1);
+                                                      if (e.key === "ArrowLeft") nextCol = Math.max(0, nextCol - 1);
+                                                      if (e.key === "ArrowRight") nextCol = Math.min(row.length - 1, nextCol + 1);
+                                                      return { ...base, endRow: nextRow, endCol: nextCol };
+                                                    });
+                                                    return;
                                                   }
-                                                } else if (e.key === "ArrowDown") {
-                                                  if (rIdx === block.rows.length - 1) {
-                                                    e.preventDefault();
-                                                    const rect = (e.target as HTMLElement).getBoundingClientRect();
-                                                    navigateToNextParagraph(idx, rect.left);
-                                                  } else {
-                                                    const tableEl = (e.target as HTMLElement).closest("[data-hwpx-table]");
-                                                    const targetInput = tableEl?.querySelector(`[data-row-idx="${rIdx + 1}"][data-col-idx="${cIdx}"] input`) as HTMLInputElement | null;
-                                                    if (targetInput) {
+                                                  if ((e.key === "Delete" || e.key === "Backspace") && tableCellSelection && tableCellSelection.blockIdx === idx) { e.preventDefault(); deleteSelected(); return; }
+                                                  if (e.key === "ArrowUp") {
+                                                    if (rIdx === 0) {
                                                       e.preventDefault();
-                                                      targetInput.focus();
-                                                    }
-                                                  }
-                                                } else if (e.key === "ArrowLeft") {
-                                                  const inputEl = e.currentTarget;
-                                                  if (inputEl.selectionStart === 0 && inputEl.selectionEnd === 0) {
-                                                    if (cIdx === 0 && rIdx === 0) {
-                                                      e.preventDefault();
-                                                      navigateToPrevParagraph(idx, 999999);
-                                                    } else if (cIdx > 0) {
-                                                      const tableEl = inputEl.closest("[data-hwpx-table]");
-                                                      const prevInput = tableEl?.querySelector(`[data-row-idx="${rIdx}"][data-col-idx="${cIdx - 1}"] input`) as HTMLInputElement | null;
-                                                      if (prevInput) {
+                                                      const rect = (e.target as HTMLElement).getBoundingClientRect();
+                                                      navigateToPrevParagraph(idx, rect.left);
+                                                    } else {
+                                                      const tableEl = (e.target as HTMLElement).closest("[data-hwpx-table]");
+                                                      const targetInput = tableEl?.querySelector(`[data-row-idx="${rIdx - 1}"][data-col-idx="${cIdx}"] input`) as HTMLInputElement | null;
+                                                      if (targetInput) {
                                                         e.preventDefault();
-                                                        prevInput.focus();
-                                                        prevInput.setSelectionRange(prevInput.value.length, prevInput.value.length);
+                                                        targetInput.focus();
+                                                      }
+                                                    }
+                                                  } else if (e.key === "ArrowDown") {
+                                                    if (rIdx === block.rows.length - 1) {
+                                                      e.preventDefault();
+                                                      const rect = (e.target as HTMLElement).getBoundingClientRect();
+                                                      navigateToNextParagraph(idx, rect.left);
+                                                    } else {
+                                                      const tableEl = (e.target as HTMLElement).closest("[data-hwpx-table]");
+                                                      const targetInput = tableEl?.querySelector(`[data-row-idx="${rIdx + 1}"][data-col-idx="${cIdx}"] input`) as HTMLInputElement | null;
+                                                      if (targetInput) {
+                                                        e.preventDefault();
+                                                        targetInput.focus();
+                                                      }
+                                                    }
+                                                  } else if (e.key === "ArrowLeft") {
+                                                    const inputEl = e.currentTarget;
+                                                    if (inputEl.selectionStart === 0 && inputEl.selectionEnd === 0) {
+                                                      if (cIdx === 0 && rIdx === 0) {
+                                                        e.preventDefault();
+                                                        navigateToPrevParagraph(idx, 999999);
+                                                      } else if (cIdx > 0) {
+                                                        const tableEl = inputEl.closest("[data-hwpx-table]");
+                                                        const prevInput = tableEl?.querySelector(`[data-row-idx="${rIdx}"][data-col-idx="${cIdx - 1}"] input`) as HTMLInputElement | null;
+                                                        if (prevInput) {
+                                                          e.preventDefault();
+                                                          prevInput.focus();
+                                                          prevInput.setSelectionRange(prevInput.value.length, prevInput.value.length);
+                                                        }
+                                                      }
+                                                    }
+                                                  } else if (e.key === "ArrowRight") {
+                                                    const inputEl = e.currentTarget;
+                                                    const valLen = inputEl.value.length;
+                                                    if (inputEl.selectionStart === valLen && inputEl.selectionEnd === valLen) {
+                                                      if (cIdx === row.length - 1 && rIdx === block.rows.length - 1) {
+                                                        e.preventDefault();
+                                                        navigateToNextParagraph(idx, 0);
+                                                      } else if (cIdx < row.length - 1) {
+                                                        const tableEl = inputEl.closest("[data-hwpx-table]");
+                                                        const nextInput = tableEl?.querySelector(`[data-row-idx="${rIdx}"][data-col-idx="${cIdx + 1}"] input`) as HTMLInputElement | null;
+                                                        if (nextInput) {
+                                                          e.preventDefault();
+                                                          nextInput.focus();
+                                                          nextInput.setSelectionRange(0, 0);
+                                                        }
                                                       }
                                                     }
                                                   }
-                                                } else if (e.key === "ArrowRight") {
-                                                  const inputEl = e.currentTarget;
-                                                  const valLen = inputEl.value.length;
-                                                  if (inputEl.selectionStart === valLen && inputEl.selectionEnd === valLen) {
-                                                    if (cIdx === row.length - 1 && rIdx === block.rows.length - 1) {
-                                                      e.preventDefault();
-                                                      navigateToNextParagraph(idx, 0);
-                                                    } else if (cIdx < row.length - 1) {
-                                                      const tableEl = inputEl.closest("[data-hwpx-table]");
-                                                      const nextInput = tableEl?.querySelector(`[data-row-idx="${rIdx}"][data-col-idx="${cIdx + 1}"] input`) as HTMLInputElement | null;
-                                                      if (nextInput) {
-                                                        e.preventDefault();
-                                                        nextInput.focus();
-                                                        nextInput.setSelectionRange(0, 0);
-                                                      }
-                                                    }
-                                                  }
-                                                }
-                                              }}
-                                              style={(() => {
-                                                const cs = tableCellStyles[`${block.id}:${rIdx}:${cIdx}`];
-                                                if (!cs) return undefined;
-                                                const dec = [cs.underline ? "underline" : "", cs.strikethrough ? "line-through" : ""].filter(Boolean).join(" ");
-                                                return {
-                                                  fontFamily: cs.fontFamily,
-                                                  fontSize: cs.sizePt ? `${cs.sizePt}pt` : undefined,
-                                                  fontWeight: "normal",
-                                                  textShadow: cs.bold ? "0.42px 0 0 currentColor, -0.15px 0 0 currentColor" : undefined,
-                                                  fontStyle: cs.italic ? "italic" : undefined,
-                                                  textDecoration: dec || undefined,
-                                                  color: cs.color,
-                                                  backgroundColor: cs.shadingColor,
-                                                  textAlign: cs.align === "justify" ? "left" : cs.align,
-                                                } as React.CSSProperties;
-                                              })()}
-                                              className={`relative z-[2] w-full min-w-0 bg-transparent border-none outline-none px-1 ${yPlacement.heightPx < 26 ? "py-0 leading-none" : "py-0.5"} rounded focus:bg-blue-50 text-center font-sans text-xs cursor-text`}
-                                            />
+                                                }}
+                                                style={cellInputStyle}
+                                                className={`relative z-[2] w-full min-w-0 bg-transparent border-none outline-none px-1 ${yPlacement.heightPx < 26 ? "py-0 leading-none" : "py-0.5"} rounded focus:bg-blue-50 text-center font-sans text-xs cursor-text`}
+                                              />
+                                              {cellTextCursors.length > 0 && (
+                                                <HwpxTextSelectionOverlay
+                                                  value={cell.text}
+                                                  cursors={cellTextCursors}
+                                                  className={`w-full px-1 whitespace-pre font-sans text-xs ${yPlacement.heightPx < 26 ? "py-0 leading-none" : "py-0.5"} text-center`}
+                                                  style={cellOverlayStyle}
+                                                  verticalCenter
+                                                  showLabel={false}
+                                                />
+                                              )}
+                                            </div>
                                           </div>
                                         );
                                       });
@@ -16337,6 +17018,8 @@ function HwpxEditorModalInner({
                       }
 
                       if (block.type === "image") {
+                        const imgRemoteCursors = remoteCursors.filter((c) => c.blockId === block.id);
+                        const imgRemoteColor = imgRemoteCursors[0]?.user.color;
                         const alignClass = block.align === "right" ? "items-end" : block.align === "center" ? "items-center" : "items-start";
                         const currentWidthPct = dragResize[idx]?.widthPercent ?? block.widthPercent ?? 75;
                         const widthStyle = `${currentWidthPct}%`;
@@ -16423,8 +17106,17 @@ function HwpxEditorModalInner({
                                 ? "outline outline-[1.5px] outline-[#0066cc] outline-offset-1"
                                 : "hover:outline hover:outline-1 hover:outline-dashed hover:outline-blue-300"
                                 }`}
-                              style={{ width: isInlineImageWithText ? "100%" : widthStyle }}
+                              style={{
+                                width: isInlineImageWithText ? "100%" : widthStyle,
+                                ...(imgRemoteColor
+                                  ? {
+                                      outline: isSelected ? undefined : `2px solid ${imgRemoteColor}`,
+                                      boxShadow: isSelected ? `0 0 0 2px ${imgRemoteColor}` : undefined,
+                                    }
+                                  : {}),
+                              }}
                             >
+                              {imgRemoteCursors.length > 0 && <HwpxRemoteObjectBadges cursors={imgRemoteCursors} />}
                               {/* 8방향 선택 핸들 (끝부분 잡고 드래그하여 크기 조절) */}
                               {isSelected && (
                                 <HwpxSelectionHandles
@@ -16493,6 +17185,11 @@ function HwpxEditorModalInner({
                       }
 
                       if (block.type === "shape") {
+                        const shapeRemoteCursors = remoteCursors.filter((c) => c.blockId === block.id);
+                        const shapeRemoteColor = shapeRemoteCursors[0]?.user.color;
+                        const shapeTextCursors = shapeRemoteCursors
+                          .filter((c) => c.anchor !== null && c.head !== null)
+                          .map((c) => ({ clientId: c.clientId, user: c.user, anchor: c.anchor!, head: c.head! }));
                         const alignClass = block.align === "right" ? "items-end" : block.align === "center" ? "items-center" : "items-start";
                         const currentWidthPct = dragResize[idx]?.widthPercent ?? block.widthPercent ?? 75;
                         const currentHeightPt = dragResize[idx]?.heightPt ?? block.heightPt ?? (block.shapeType === "line" ? 2 : 60);
@@ -16588,8 +17285,17 @@ function HwpxEditorModalInner({
                                 ? "outline outline-[1.5px] outline-[#0066cc] outline-offset-1"
                                 : "hover:outline hover:outline-1 hover:outline-dashed hover:outline-blue-300"
                                 }`}
-                              style={{ width: isInlineShapeWithText ? "100%" : widthStyle }}
+                              style={{
+                                width: isInlineShapeWithText ? "100%" : widthStyle,
+                                ...(shapeRemoteColor
+                                  ? {
+                                      outline: isSelected ? undefined : `2px solid ${shapeRemoteColor}`,
+                                      boxShadow: isSelected ? `0 0 0 2px ${shapeRemoteColor}` : undefined,
+                                    }
+                                  : {}),
+                              }}
                             >
+                              {shapeRemoteCursors.length > 0 && <HwpxRemoteObjectBadges cursors={shapeRemoteCursors} />}
                               {/* 8방향 선택 핸들 (끝부분 잡고 드래그하여 크기 조절) */}
                               {isSelected && (
                                 <HwpxSelectionHandles
@@ -16757,32 +17463,42 @@ function HwpxEditorModalInner({
                             className={(block.isTextBox || (block.text !== undefined && block.text !== "")) ? "p-3 flex items-center justify-center relative overflow-hidden" : "relative overflow-hidden"}
                           >
                             {(block.isTextBox || (block.text !== undefined && block.text !== "")) && (
-                              <textarea
-                                value={block.text || ""}
-                                onChange={(e) => updateShapeBlock(idx, { text: e.target.value })}
-                                onFocus={() => setSelectedIdx(idx)}
-                                onKeyDown={(e) => {
-                                  if (e.key === "ArrowUp") {
-                                    const target = e.currentTarget;
-                                    if (target.selectionStart === 0 && target.selectionEnd === 0) {
-                                      e.preventDefault();
-                                      const rect = target.getBoundingClientRect();
-                                      navigateToPrevParagraph(idx, rect.left);
+                              <div className="relative w-full h-full">
+                                <textarea
+                                  value={block.text || ""}
+                                  onChange={(e) => updateShapeBlock(idx, { text: e.target.value })}
+                                  onFocus={() => setSelectedIdx(idx)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "ArrowUp") {
+                                      const target = e.currentTarget;
+                                      if (target.selectionStart === 0 && target.selectionEnd === 0) {
+                                        e.preventDefault();
+                                        const rect = target.getBoundingClientRect();
+                                        navigateToPrevParagraph(idx, rect.left);
+                                      }
+                                    } else if (e.key === "ArrowDown") {
+                                      const target = e.currentTarget;
+                                      const valLen = target.value.length;
+                                      if (target.selectionStart === valLen && target.selectionEnd === valLen) {
+                                        e.preventDefault();
+                                        const rect = target.getBoundingClientRect();
+                                        navigateToNextParagraph(idx, rect.left);
+                                      }
                                     }
-                                  } else if (e.key === "ArrowDown") {
-                                    const target = e.currentTarget;
-                                    const valLen = target.value.length;
-                                    if (target.selectionStart === valLen && target.selectionEnd === valLen) {
-                                      e.preventDefault();
-                                      const rect = target.getBoundingClientRect();
-                                      navigateToNextParagraph(idx, rect.left);
-                                    }
-                                  }
-                                }}
-                                placeholder="글상자 내용 입력..."
-                                rows={Math.max(1, (block.text || "").split("\n").length)}
-                                className="w-full h-full bg-transparent border-none outline-none text-center text-xs text-neutral-900 resize-none font-sans leading-relaxed"
-                              />
+                                  }}
+                                  placeholder="글상자 내용 입력..."
+                                  rows={Math.max(1, (block.text || "").split("\n").length)}
+                                  className="w-full h-full bg-transparent border-none outline-none text-center text-xs text-neutral-900 resize-none font-sans leading-relaxed"
+                                />
+                                {shapeTextCursors.length > 0 && (
+                                  <HwpxTextSelectionOverlay
+                                    value={block.text || ""}
+                                    cursors={shapeTextCursors}
+                                    className="w-full h-full text-center text-xs font-sans leading-relaxed whitespace-pre-wrap break-words"
+                                    verticalCenter={false}
+                                  />
+                                )}
+                              </div>
                             )}
                           </div>
                           )
@@ -16809,6 +17525,8 @@ function HwpxEditorModalInner({
                 }
 
                 if (block.type === "equation") {
+                  const eqRemoteCursors = remoteCursors.filter((c) => c.blockId === block.id);
+                  const eqRemoteColor = eqRemoteCursors[0]?.user.color;
                   const mathML = parseHwpEquation(block.script || "");
                   const currentOffset = dragOffsets[idx] || { x: block.offsetX || 0, y: block.offsetY || 0 };
                   const isMoved = currentOffset.x !== 0 || currentOffset.y !== 0;
@@ -16846,7 +17564,16 @@ function HwpxEditorModalInner({
                             ? "outline outline-[1.5px] outline-[#0066cc] outline-offset-2 bg-blue-50/20"
                             : "hover:outline hover:outline-1 hover:outline-dashed hover:outline-blue-300"
                         }`}
+                        style={
+                          eqRemoteColor
+                            ? {
+                                outline: isSelected ? undefined : `2px solid ${eqRemoteColor}`,
+                                boxShadow: isSelected ? `0 0 0 2px ${eqRemoteColor}` : undefined,
+                              }
+                            : undefined
+                        }
                       >
+                        {eqRemoteCursors.length > 0 && <HwpxRemoteObjectBadges cursors={eqRemoteCursors} />}
                         {/* 8방향 선택 핸들 */}
                         {isSelected && <HwpxSelectionHandles />}
 
@@ -16885,6 +17612,8 @@ function HwpxEditorModalInner({
                 }
 
                 if (block.type === "chart") {
+                  const chartRemoteCursors = remoteCursors.filter((c) => c.blockId === block.id);
+                  const chartRemoteColor = chartRemoteCursors[0]?.user.color;
                   const currentOffset = dragOffsets[idx] || { x: block.offsetX || 0, y: block.offsetY || 0 };
                   const widthStyle = `${block.widthPercent || 85}%`;
                   const chartAlignClass =
@@ -16936,8 +17665,17 @@ function HwpxEditorModalInner({
                             ? "outline outline-2 outline-[#0066cc] outline-offset-2 shadow-md"
                             : "hover:outline hover:outline-1 hover:outline-dashed hover:outline-blue-300"
                         }`}
-                        style={{ width: widthStyle }}
+                        style={{
+                          width: widthStyle,
+                          ...(chartRemoteColor
+                            ? {
+                                outline: isSelected ? undefined : `2px solid ${chartRemoteColor}`,
+                                boxShadow: isSelected ? `0 0 0 2px ${chartRemoteColor}` : undefined,
+                              }
+                            : {}),
+                        }}
                       >
+                        {chartRemoteCursors.length > 0 && <HwpxRemoteObjectBadges cursors={chartRemoteCursors} />}
                         {/* 8방향 선택 핸들 */}
                         {isSelected && (
                           <HwpxSelectionHandles
