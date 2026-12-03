@@ -1,8 +1,9 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import * as Y from "yjs"
-import { newSlidesBytes, slidesText, slidesKey, isSlidesName, createSlide, createTextElement, createImageElement, slideElements, SLIDES_FIELD } from "../src/lib/slidesDoc.ts"
-import { applyTextEdit } from "../src/lib/collabCore.ts"
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protocols/awareness"
+import { newSlidesBytes, slidesText, slidesKey, isSlidesName, createSlide, createTextElement, createImageElement, slideElements, setSlideCursor, getSlideCursors, SLIDES_FIELD } from "../src/lib/slidesDoc.ts"
+import { applyTextEdit, cursorColor } from "../src/lib/collabCore.ts"
 
 const exchange = (a, b) => {
   Y.applyUpdate(b, Y.encodeStateAsUpdate(a, Y.encodeStateVector(b)), "remote")
@@ -56,4 +57,64 @@ test("이미지는 원래 비율로 가운데에, 너무 길면 높이 80%에 �
   assert.equal(tall.get("h"), 80)
   assert.ok(Math.abs(tall.get("w") * 16 / 9 * 3 - 80) < 1e-9) // 화면에서 높이 = 폭의 3배
   assert.equal(slidesText(d), before)
+})
+
+test("슬라이드 선택 요소·글상자 커서 awareness 동기화 및 동시 수정 시 상대 위치 보정", () => {
+  const bytes = newSlidesBytes()
+  const docA = new Y.Doc()
+  const docB = new Y.Doc()
+  Y.applyUpdate(docA, bytes, "seed")
+  Y.applyUpdate(docB, bytes, "seed")
+
+  const awA = new Awareness(docA)
+  const awB = new Awareness(docB)
+  try {
+    awA.setLocalState({ user: { name: "김하나", color: cursorColor("user-a") } })
+    awB.setLocalState({ user: { name: "이두리", color: cursorColor("user-b") } })
+
+    const syncAw = (from, to) => {
+      const update = encodeAwarenessUpdate(from, [...from.getStates().keys()])
+      applyAwarenessUpdate(to, update, "remote")
+    }
+
+    const slide0 = docA.getArray(SLIDES_FIELD).get(0)
+    const slideId = slide0.get("id")
+    const el0 = slideElements(slide0).get(0)
+    const elId = el0.get("id")
+
+    // 1. 요소 선택만 공유
+    setSlideCursor(docA, awA, { slideId, elementId: elId, editing: false })
+    syncAw(awA, awB)
+    let cursorsOnB = getSlideCursors(docB, awB)
+    assert.equal(cursorsOnB.length, 1)
+    assert.equal(cursorsOnB[0].user.name, "김하나")
+    assert.equal(cursorsOnB[0].slideId, slideId)
+    assert.equal(cursorsOnB[0].elementId, elId)
+    assert.equal(cursorsOnB[0].editing, false)
+    assert.equal(cursorsOnB[0].anchor, null)
+    assert.equal(cursorsOnB[0].head, null)
+
+    // 2. 글상자 편집 커서 공유 후, 상대방이 앞쪽에 텍스트를 삽입해도 Y.RelativePosition으로 커서 위치 보정
+    setSlideCursor(docA, awA, { slideId, elementId: elId, editing: true, anchor: 2, head: 5 })
+    syncAw(awA, awB)
+    cursorsOnB = getSlideCursors(docB, awB)
+    assert.equal(cursorsOnB.length, 1)
+    assert.equal(cursorsOnB[0].editing, true)
+    assert.equal(cursorsOnB[0].anchor, 2)
+    assert.equal(cursorsOnB[0].head, 5)
+
+    const ytextB = slideElements(docB.getArray(SLIDES_FIELD).get(0)).get(0).get("text")
+    ytextB.insert(0, "앞에 ")
+    cursorsOnB = getSlideCursors(docB, awB)
+    assert.equal(cursorsOnB[0].anchor, 5)
+    assert.equal(cursorsOnB[0].head, 8)
+
+    // 3. 커서 해제 시 목록에서 제거
+    setSlideCursor(docA, awA, null)
+    syncAw(awA, awB)
+    assert.equal(getSlideCursors(docB, awB).length, 0)
+  } finally {
+    awA.destroy()
+    awB.destroy()
+  }
 })

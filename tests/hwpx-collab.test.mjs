@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as Y from 'yjs';
+import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from 'y-protocols/awareness';
 import {
   parseHwpxXmlToBlocks,
   initHwpxYDoc,
@@ -10,7 +11,10 @@ import {
   hwpxCollabKey,
   hwpxCollabText,
   extractMemosFromHwpxXml,
+  setHwpxCursor,
+  getHwpxCursors,
 } from '../src/lib/hwpxCollab.ts';
+import { cursorColor } from '../src/lib/collabCore.ts';
 import { newHwpxBytes, readZipEntries, writeZipEntries, extractHwpxText } from '../src/lib/hwpx.ts';
 
 const SAMPLE_COMPLEX_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -710,4 +714,90 @@ test('hwpxCollab: 메모(<hp:fieldBegin type="MEMO">) OWPML 직렬화 및 라운
   assert.equal(parsedMemos.length, 1);
   assert.equal(parsedMemos[0].author, '검토자');
   assert.equal(parsedMemos[0].text, '이 문단을 확인하세요.');
+});
+
+test('hwpxCollab: 문단·표 셀·개체 커서 awareness 동기화 및 동시 수정 시 상대 위치 보정', () => {
+  const initialBlocks = parseHwpxXmlToBlocks(SAMPLE_COMPLEX_XML);
+  const docA = new Y.Doc();
+  const docB = new Y.Doc();
+  initHwpxYDoc(docA, initialBlocks);
+  Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA));
+
+  const awA = new Awareness(docA);
+  const awB = new Awareness(docB);
+  try {
+    awA.setLocalState({ user: { name: '김하나', color: cursorColor('user-a') } });
+    awB.setLocalState({ user: { name: '이두리', color: cursorColor('user-b') } });
+
+    const syncAw = (from, to) => {
+      const update = encodeAwarenessUpdate(from, [...from.getStates().keys()]);
+      applyAwarenessUpdate(to, update, 'remote');
+    };
+
+    // 1. 문단 커서 동기화 및 상대방 선행 삽입 시 Y.RelativePosition 보정
+    setHwpxCursor(docA, awA, {
+      blockId: initialBlocks[0].id,
+      blockType: 'paragraph',
+      anchorBlockId: initialBlocks[0].id,
+      anchor: 3,
+      head: 6,
+    });
+    syncAw(awA, awB);
+    let cursorsOnB = getHwpxCursors(docB, awB);
+    assert.equal(cursorsOnB.length, 1);
+    assert.equal(cursorsOnB[0].user.name, '김하나');
+    assert.equal(cursorsOnB[0].blockId, initialBlocks[0].id);
+    assert.equal(cursorsOnB[0].blockType, 'paragraph');
+    assert.equal(cursorsOnB[0].anchor, 3);
+    assert.equal(cursorsOnB[0].head, 6);
+
+    const p0TextB = docB.getArray('hwpx_blocks').get(0).get('text');
+    p0TextB.insert(0, '추가 ');
+    cursorsOnB = getHwpxCursors(docB, awB);
+    assert.equal(cursorsOnB[0].anchor, 6);
+    assert.equal(cursorsOnB[0].head, 9);
+
+    // 2. 표 셀 커서 및 다중 셀 선택 영역 동기화
+    setHwpxCursor(docA, awA, {
+      blockId: initialBlocks[1].id,
+      blockType: 'table',
+      anchor: 1,
+      head: 4,
+      tableCell: { row: 1, col: 1, endRow: 1, endCol: 1 },
+    });
+    syncAw(awA, awB);
+    cursorsOnB = getHwpxCursors(docB, awB);
+    assert.equal(cursorsOnB.length, 1);
+    assert.equal(cursorsOnB[0].blockType, 'table');
+    assert.deepEqual(cursorsOnB[0].tableCell, { row: 1, col: 1, endRow: 1, endCol: 1 });
+    assert.equal(cursorsOnB[0].anchor, 1);
+    assert.equal(cursorsOnB[0].head, 4);
+
+    const cellTextB = docB.getArray('hwpx_blocks').get(1).get('rows').get(1).get(1).get('text');
+    cellTextB.insert(0, 'AB');
+    cursorsOnB = getHwpxCursors(docB, awB);
+    assert.equal(cursorsOnB[0].anchor, 3);
+    assert.equal(cursorsOnB[0].head, 6);
+
+    // 3. 수식 등 비텍스트 개체 선택 및 커서 해제
+    setHwpxCursor(docA, awA, {
+      blockId: initialBlocks[2].id,
+      blockType: 'equation',
+      anchor: null,
+      head: null,
+    });
+    syncAw(awA, awB);
+    cursorsOnB = getHwpxCursors(docB, awB);
+    assert.equal(cursorsOnB.length, 1);
+    assert.equal(cursorsOnB[0].blockType, 'equation');
+    assert.equal(cursorsOnB[0].blockId, initialBlocks[2].id);
+    assert.equal(cursorsOnB[0].anchor, null);
+
+    setHwpxCursor(docA, awA, null);
+    syncAw(awA, awB);
+    assert.equal(getHwpxCursors(docB, awB).length, 0);
+  } finally {
+    awA.destroy();
+    awB.destroy();
+  }
 });

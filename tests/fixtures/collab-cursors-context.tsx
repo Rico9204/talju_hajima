@@ -2,3 +2,6 @@
 export function useProject() {
   return { team: { members: [{ id: "user-a", name: "김하나", avatar: "하", color: "#2563eb" }, { id: "user-b", name: "이두리", avatar: "두", color: "#db2777" }] } };
 }
+export function useOptionalProject() {
+  return useProject();
+}

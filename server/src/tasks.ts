@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Put, Query as QueryParam, UseGuards } from "@nestjs/common";
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateIf, ValidateNested,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateIf, ValidateNested,
 } from "class-validator";
 import { Type } from "class-transformer";
 import { TODAY_SQL, myMember } from "./actor.js";
@@ -28,6 +28,7 @@ class CreateTaskDto {
   @IsOptional() @Matches(/^(\d{4}-\d{2}-\d{2})?$/, { message: "마감일 형식이 올바르지 않습니다." }) due?: string;
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(30, { each: true }) tags?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(30) @ValidateNested({ each: true }) @Type(() => NewSubtaskDto) checklist?: NewSubtaskDto[];
+  @IsOptional() @Matches(DATE) @IsISO8601({ strict: true }) startDate?: string; // WBS 타임라인의 시작일
 }
 
 class TaskStatusDto {
@@ -40,6 +41,7 @@ class TaskPatchDto {
   @IsOptional() @IsIn(PRIORITIES) priority?: string;
   @IsOptional() @IsString() @MaxLength(30) due?: string;
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(30, { each: true }) tags?: string[];
+  @IsOptional() @Matches(DATE) @IsISO8601({ strict: true }) startDate?: string | null; // null이면 지운다
 }
 
 class TextDto {
@@ -142,6 +144,8 @@ export class TasksController {
       const [row] = await query<{ id: number }>(
         "select public.create_task($1, $2, $3::uuid[], $4, $5, $6::text[]) as id",
         [projectId, body.title, body.assigneeIds, body.priority ?? "mid", body.due ?? "", body.tags ?? []]);
+      // 만든 사람은 팀장·부팀장이거나 담당자이므로 tasks_update 정책으로 시작일을 넣을 수 있다.
+      if (body.startDate) await query("update public.tasks set start_date = $2 where id = $1", [row.id, body.startDate]);
       const assignees = [...new Set(body.assigneeIds)];
       // 세부 업무 담당자는 이 과제의 담당자 중에서만(아니면 담당자 없음으로). 빈 줄은 건너뛴다.
       for (const item of body.checklist ?? []) {
@@ -170,6 +174,7 @@ export class TasksController {
       if (patch.priority !== undefined) updates.priority = patch.priority;
       if (patch.due !== undefined) updates.due = patch.due;
       if (patch.tags !== undefined) updates.tags = patch.tags;
+      if (patch.startDate !== undefined) updates.start_date = patch.startDate;
       if (patch.assigneeIds !== undefined) {
         const first = await firstAssignee(query, patch.assigneeIds[0]);
         updates.assignee = first.name;

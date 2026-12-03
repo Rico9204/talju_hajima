@@ -46,6 +46,20 @@ export function seedDoc(doc: Y.Doc, initialText: string) {
 // remoteSince: oldValue를 기준으로 삼은 뒤(예: 한글 조합 중) 이미 Y.Text에 들어온 원격 변경들.
 // 변경 위치를 그만큼 옮겨서 적용해야 남의 글자 사이에 끼거나 엉뚱한 글자를 지우지 않는다.
 // ytext: 고칠 Y.Text(기본은 바로 수정의 "t", 슬라이드 글상자처럼 다른 Y.Text도 넘길 수 있다).
+export interface CursorUser {
+  name: string;
+  color: string;
+}
+
+// 커서 색: 사람마다 늘 같은 색(편집기 커서 플러그인이 #rrggbb 형식만 받는다).
+const CURSOR_COLORS = ["#ef4444", "#f97316", "#d97706", "#16a34a", "#0d9488", "#0284c7", "#4f46e5", "#9333ea", "#db2777", "#65a30d"];
+export function cursorColor(id?: string | null): string {
+  const str = String(id || "default");
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
+  return CURSOR_COLORS[hash % CURSOR_COLORS.length];
+}
+
 export function applyTextEdit(doc: Y.Doc, oldValue: string, newValue: string, remoteSince: Delta[] = [], ytext: Y.Text = doc.getText("t")) {
   let p = 0;
   while (p < oldValue.length && p < newValue.length && oldValue[p] === newValue[p]) p++;

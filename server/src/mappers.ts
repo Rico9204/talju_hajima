@@ -108,7 +108,7 @@ export function mapTaskComment(row: Row) {
 export function mapTask(row: Row) {
   return {
     createdAt: row.created_at ?? null, id: row.id, title: row.title, assignee: row.assignee, avatar: row.avatar,
-    priority: row.priority, due: row.due, tags: row.tags ?? [], status: row.status, color: row.color,
+    priority: row.priority, due: row.due, startDate: row.start_date ?? null, tags: row.tags ?? [], status: row.status, color: row.color,
     assigneeIds: (row.task_assignees ?? []).map((a: Row) => a.member_id),
     helperIds: (row.task_helpers ?? []) as string[],
     fileIds: ((row.task_files ?? []) as unknown[]).map(Number),

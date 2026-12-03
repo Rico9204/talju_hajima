@@ -214,6 +214,7 @@ export interface Task {
   avatar: string;
   priority: TaskPriority;
   due: string;
+  startDate?: string | null; // 시작일(YYYY-MM-DD)
   tags: string[];
   status: TaskStatus;
   color: string;
@@ -235,6 +236,7 @@ export interface NewTaskInput {
   due?: string; // YYYY-MM-DD 또는 ""
   tags?: string[];
   checklist?: { text: string; assigneeMemberId: string | null }[];
+  startDate?: string; // YYYY-MM-DD, WBS 타임라인의 시작일
 }
 
 export type ScheduleEventType = "deadline" | "meeting" | "presentation" | "other";

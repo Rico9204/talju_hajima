@@ -18,6 +18,7 @@ import WindowPanel from "./WindowPanel";
 // 담아 둔 코멘트(아직 안 올린 리뷰)는 이 브라우저(localStorage)에 PR별로 남겨서 PR을 옮기거나 새로 고쳐도 사라지지 않는다.
 
 const POLL_MS = 60_000; // 웹훅이 없어도 1분마다 다시 읽는다
+const finishedGithubCodes = new Set<string>(); // 이미 연결 완료를 요청한 깃허브 코드(한 번만 쓸 수 있다)
 const AUTO_OPEN_FILE_LINES = 800; // 이보다 긴 파일은 접어 둔다
 const AUTO_OPEN_TOTAL_LINES = 3000; // 펼쳐 둘 줄 수 합계(넘으면 나머지 파일은 접어 둔다)
 const MAX_LINE_COMMENTS = 100; // 서버가 한 번에 받는 줄 코멘트 수
@@ -95,6 +96,7 @@ export default function CodeReview() {
   const sidebar = useSidebarCollapse();
 
   // 깃허브 계정 연결에서 돌아오면 결과를 알리고 주소에서 표시를 지운다.
+  // github=confirm이면 받은 코드·state로 연결을 마친다(서버가 연결을 시작한 사람이 지금 로그인한 나인지 확인한다).
   // 알림을 눌러 온 ?project=도 프로젝트가 바뀐 뒤에는 지운다(남아 있으면 나중에 프로젝트를 바꿔도 되돌아간다).
   useEffect(() => {
     const result = params.get("github");
@@ -103,10 +105,21 @@ export default function CodeReview() {
     const next = new URLSearchParams(params);
     if (result) {
       const reason = params.get("reason");
-      if (result === "connected") setNotice("깃허브 계정을 연결했습니다.");
+      const code = params.get("code");
+      const state = params.get("state");
+      if (result === "confirm" && code && state) {
+        if (!finishedGithubCodes.has(code)) { // 개발 모드(StrictMode)에서 효과가 두 번 돌아도 한 번만
+          finishedGithubCodes.add(code);
+          dataRepository.finishGithubConnect(code, state)
+            .then(() => { setNotice("깃허브 계정을 연결했습니다."); setMetaKey((k) => k + 1); })
+            .catch((e) => setError(message(e)));
+        }
+      } else if (result === "connected") setNotice("깃허브 계정을 연결했습니다.");
       else setError(reason === "denied" ? "깃허브 계정 연결을 취소했습니다." : reason === "expired" ? "연결 시간이 지났습니다. 다시 시도해 주세요." : "깃허브 계정을 연결하지 못했습니다.");
       next.delete("github");
       next.delete("reason");
+      next.delete("code");
+      next.delete("state");
     }
     if (fromNotification === project.id) next.delete("project");
     setParams(next, { replace: true });
@@ -153,8 +166,7 @@ export default function CodeReview() {
     setError("");
     try {
       const back = new URL(window.location.href);
-      back.searchParams.delete("github");
-      back.searchParams.delete("reason");
+      for (const key of ["github", "reason", "code", "state"]) back.searchParams.delete(key);
       window.location.href = await dataRepository.startGithubConnect(back.toString());
     } catch (e) { setError(message(e)); }
   }

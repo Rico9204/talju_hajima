@@ -116,7 +116,7 @@ export class RestDataRepository implements DataRepository {
   listTasks(projectId: string) { return this.api.request<Task[]>(`/projects/${encodeURIComponent(projectId)}/tasks`); }
   createTask(projectId: string, input: NewTaskInput) { return this.api.request<Task>(`/projects/${encodeURIComponent(projectId)}/tasks`, { method: "POST", body: JSON.stringify(input) }); }
   updateTaskStatus(taskId: number, status: TaskStatus) { return this.api.request<void>(`/tasks/${taskId}/status`, { method: "PUT", body: JSON.stringify({ status }) }); }
-  updateTaskDetails(taskId: number, patch: Partial<{ title: string; assigneeIds: string[]; priority: TaskPriority; due: string; tags: string[] }>) { return this.api.request<void>(`/tasks/${taskId}`, { method: "PATCH", body: JSON.stringify(patch) }); }
+  updateTaskDetails(taskId: number, patch: Partial<{ title: string; assigneeIds: string[]; priority: TaskPriority; due: string; tags: string[]; startDate: string }>) { return this.api.request<void>(`/tasks/${taskId}`, { method: "PATCH", body: JSON.stringify(patch) }); }
   deleteTask(taskId: number) { return this.api.request<void>(`/tasks/${taskId}`, { method: "DELETE" }); }
   addTaskChecklistItem(taskId: number, text: string, assigneeMemberId: string | null) { return this.api.request<ChecklistItem>(`/tasks/${taskId}/checklist`, { method: "POST", body: JSON.stringify({ text, assigneeMemberId }) }); }
   toggleTaskChecklistItem(itemId: number, done: boolean) { return this.api.request<void>(`/checklist/${itemId}`, { method: "PUT", body: JSON.stringify({ done }) }); }
@@ -207,6 +207,7 @@ export class RestDataRepository implements DataRepository {
   // ── 깃허브 연동(워크스페이스 코드 리뷰) ──
   getGithubStatus() { return this.api.request<import("../types").GithubStatus>("/github/status"); }
   async startGithubConnect(returnTo: string) { return (await this.api.request<{ url: string }>("/github/connect", { method: "POST", body: JSON.stringify({ returnTo }) })).url; }
+  finishGithubConnect(code: string, state: string) { return this.api.request<{ login: string }>("/github/connect/complete", { method: "POST", body: JSON.stringify({ code, state }) }); }
   disconnectGithub() { return this.api.request<void>("/github/account", { method: "DELETE" }); }
   private githubPath(projectId: string, rest = "") { return `/projects/${encodeURIComponent(projectId)}/github/repos${rest}`; }
   listGithubMembers(projectId: string) { return this.api.request<import("../types").GithubMember[]>(`/projects/${encodeURIComponent(projectId)}/github/members`); }

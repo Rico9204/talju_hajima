@@ -179,9 +179,11 @@ function WorkspaceRoute() {
     if (wanted && wanted !== project.id && projects.some((p) => p.id === wanted)) return <PageLoading />;
     return <CodeReview key={project.id} />;
   }
+  // ?edit=1: 과제에서 연결 파일을 누르면 그 파일의 편집기를 바로 연다
+  const openEditor = searchParams.get("edit") === "1";
   const focusFile: WorkspaceFocus | null =
     fileId !== undefined
-      ? { fileId: Number(fileId), folderId: folderId && folderId !== "none" ? Number(folderId) : null }
+      ? { fileId: Number(fileId), folderId: folderId && folderId !== "none" ? Number(folderId) : null, openEditor }
       : null;
   return <Workspace focusFile={focusFile} />;
 }

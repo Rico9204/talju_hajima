@@ -5,7 +5,7 @@ import { todayKst } from "../lib/dday";
 import Avatar from "./Avatar";
 
 // 과제 보드의 "과제 생성" 창: 화면 가운데에 띄운다. 새 과제는 항상 "예정"에서 시작한다.
-// 꼭 필요한 것: 제목, 담당자(한 명 이상). 고르면 함께 저장: 우선순위, 마감일, 태그, 세부 업무(각각 담당자 지정 가능).
+// 꼭 필요한 것: 제목, 담당자(한 명 이상). 고르면 함께 저장: 우선순위, 시작일(기본 오늘), 마감일, 태그, 세부 업무(각각 담당자 지정 가능).
 // 팀원이 만들 때는 본인이 담당자에 꼭 들어간다(requiredMemberId, 빼지 못함). 다른 팀원은 함께 넣을 수 있다.
 // Esc나 바깥을 눌러 닫을 때 쓰던 내용이 있으면 한 번 묻는다. Ctrl/⌘+Enter로 바로 만든다.
 
@@ -35,6 +35,8 @@ export default function TaskCreateModal({ members, requiredMemberId = null, onSu
   const [memberSearch, setMemberSearch] = useState("");
   const [priority, setPriority] = useState<TaskPriority>("mid");
   const [due, setDue] = useState("");
+  const [startDate, setStartDate] = useState(() => todayKst()); // 비우면 시작일 없음
+  const startAfterDue = !!(startDate && due && startDate > due);
   const [tags, setTags] = useState<string[]>([]);
   const [tagDraft, setTagDraft] = useState("");
   const [subtasks, setSubtasks] = useState<{ key: number; text: string; assignee: string | null }[]>([]);
@@ -96,6 +98,7 @@ export default function TaskCreateModal({ members, requiredMemberId = null, onSu
       status: "todo",
       priority,
       due,
+      startDate: startDate || undefined,
       tags,
       checklist: subtasks.filter((s) => s.text.trim()).map((s) => ({ text: s.text.trim(), assigneeMemberId: s.assignee })),
     });
@@ -204,6 +207,11 @@ export default function TaskCreateModal({ members, requiredMemberId = null, onSu
               </div>
             </div>
             <div>
+              <label htmlFor="task-create-start" className={label}>시작일<span className="font-500" style={{ color: startAfterDue ? "#ef4444" : "var(--muted-foreground)" }}>{startAfterDue ? "마감일보다 늦어요" : "WBS 타임라인의 시작"}</span></label>
+              <input id="task-create-start" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)}
+                className="w-full text-xs px-3 py-1.5 border outline-none" style={{ ...field, fontFamily: "var(--font-jetbrains)" }} />
+            </div>
+            <div className="sm:col-span-2">
               <label htmlFor="task-create-due" className={label}>마감일<span className="font-500" style={{ color: due && dueHint(due).includes("지남") ? "#ef4444" : "var(--muted-foreground)" }}>{dueHint(due)}</span></label>
               <input id="task-create-due" type="date" value={due} onChange={(e) => setDue(e.target.value)}
                 className="w-full text-xs px-3 py-1.5 border outline-none" style={{ ...field, fontFamily: "var(--font-jetbrains)" }} />

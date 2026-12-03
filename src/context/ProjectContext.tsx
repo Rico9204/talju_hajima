@@ -150,8 +150,9 @@ interface ProjectContextValue {
   moveTask: (taskId: number, status: TaskStatus) => Promise<void>;
   updateTaskDetails: (
     taskId: number,
-    patch: Partial<{ title: string; assigneeIds: string[]; priority: TaskPriority; due: string; tags: string[] }>
+    patch: Partial<{ title: string; assigneeIds: string[]; priority: TaskPriority; due: string; tags: string[]; startDate: string }>
   ) => Promise<void>;
+  updateTaskFiles: (taskId: number, add: number[], remove: number[]) => Promise<void>;
   deleteTask: (taskId: number) => Promise<void>;
   addTaskChecklistItem: (taskId: number, text: string, assigneeMemberId?: string | null) => Promise<void>;
   toggleTaskChecklistItem: (taskId: number, itemId: number, done: boolean) => Promise<void>;
@@ -1068,11 +1069,21 @@ function ProjectDataProvider({ children }: { children: ReactNode }) {
 
   async function updateTaskDetails(
     taskId: number,
-    patch: Partial<{ title: string; assigneeIds: string[]; priority: TaskPriority; due: string; tags: string[] }>
+    patch: Partial<{ title: string; assigneeIds: string[]; priority: TaskPriority; due: string; tags: string[]; startDate: string }>
   ) {
     if (!isManager) return;
     await dataRepository.updateTaskDetails(taskId, patch);
     await refreshTasks();
+  }
+
+  // 파일 선택 창에서 고른 결과(바뀐 것만)를 한 번에: 파일마다 set_task_file로 연결·끊기(권한은 DB 함수가 확인).
+  async function updateTaskFiles(taskId: number, add: number[], remove: number[]) {
+    try {
+      for (const fileId of add) await dataRepository.setTaskFile(taskId, fileId, true);
+      for (const fileId of remove) await dataRepository.setTaskFile(taskId, fileId, false);
+    } finally {
+      await refreshTasks();
+    }
   }
 
   async function deleteTask(taskId: number) {
@@ -1477,6 +1488,7 @@ function ProjectDataProvider({ children }: { children: ReactNode }) {
         addTask,
         moveTask,
         updateTaskDetails,
+        updateTaskFiles,
         deleteTask,
         addTaskChecklistItem,
         toggleTaskChecklistItem,

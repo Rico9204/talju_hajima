@@ -110,11 +110,13 @@ export const dataRepository = {
     ? { enabled: false, installUrl: null, account: null }
     : { enabled: true, installUrl: "https://github.com/apps/talju-code-review/installations/new", account: account() ? { login: account()! } : null }),
   startGithubConnect: async (returnTo: string) => {
-    setAccount("my-github"); // 실제로는 깃허브 로그인 화면을 거쳐 돌아온다
-    const url = new URL(returnTo);
-    url.searchParams.set("github", "connected");
+    const url = new URL(returnTo); // 실제로는 깃허브 로그인 화면을 거쳐 코드·state를 들고 돌아온다
+    url.searchParams.set("github", "confirm");
+    url.searchParams.set("code", "preview-code");
+    url.searchParams.set("state", "preview-state");
     return wait(url.toString());
   },
+  finishGithubConnect: async () => { setAccount("my-github"); return wait({ login: "my-github" }); },
   disconnectGithub: async () => { setAccount(null); await wait(null); },
   listGithubRepos: () => wait(repos),
   listGithubMembers: () => wait([
