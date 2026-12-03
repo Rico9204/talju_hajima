@@ -110,7 +110,8 @@ export class RestDataRepository implements DataRepository {
   pinFileVersion(fileId: number, versionId: number, pinned: boolean) { return this.api.request<void>(`/workspace/files/${fileId}/versions/${versionId}/pinned`, { method: "PUT", body: JSON.stringify({ pinned }) }); }
   downloadFileVersion(versionId: number) { return this.api.download(`/workspace/versions/${versionId}/download`); }
   setFileCommentReaction(commentId: number, _memberId: string, emoji: string, active: boolean) { return this.api.request<void>(`/workspace/comments/${commentId}/reaction`, { method: "PUT", body: JSON.stringify({ emoji, active }) }); }
-  addFileComment(fileId: number, _actorName: string, _actorAvatar: string, text: string, versionId?: number | null) { return this.api.request<FileComment>(`/workspace/files/${fileId}/comments`, { method: "POST", body: JSON.stringify({ text, versionId }) }); }
+  addFileComment(fileId: number, _actorName: string, _actorAvatar: string, text: string, versionId?: number | null, lines?: { start: number; end: number } | null) { return this.api.request<FileComment>(`/workspace/files/${fileId}/comments`, { method: "POST", body: JSON.stringify({ text, versionId, ...(lines ? { lineStart: lines.start, lineEnd: lines.end } : {}) }) }); }
+  setFileCommentResolved(commentId: number, resolved: boolean) { return this.api.request<void>(`/workspace/comments/${commentId}/resolved`, { method: "PUT", body: JSON.stringify({ resolved }) }); }
 
   listTasks(projectId: string) { return this.api.request<Task[]>(`/projects/${encodeURIComponent(projectId)}/tasks`); }
   createTask(projectId: string, input: NewTaskInput) { return this.api.request<Task>(`/projects/${encodeURIComponent(projectId)}/tasks`, { method: "POST", body: JSON.stringify(input) }); }
@@ -120,6 +121,8 @@ export class RestDataRepository implements DataRepository {
   addTaskChecklistItem(taskId: number, text: string, assigneeMemberId: string | null) { return this.api.request<ChecklistItem>(`/tasks/${taskId}/checklist`, { method: "POST", body: JSON.stringify({ text, assigneeMemberId }) }); }
   toggleTaskChecklistItem(itemId: number, done: boolean) { return this.api.request<void>(`/checklist/${itemId}`, { method: "PUT", body: JSON.stringify({ done }) }); }
   setTaskChecklistAssignee(itemId: number, memberId: string | null) { return this.api.request<void>(`/checklist/${itemId}/assignee`, { method: "PUT", body: JSON.stringify({ memberId }) }); }
+  setTaskHelper(taskId: number, memberId: string, active: boolean) { return this.api.request<void>(`/tasks/${taskId}/helpers/${encodeURIComponent(memberId)}`, { method: "PUT", body: JSON.stringify({ active }) }); }
+  setTaskFile(taskId: number, fileId: number, active: boolean) { return this.api.request<void>(`/tasks/${taskId}/files/${fileId}`, { method: "PUT", body: JSON.stringify({ active }) }); }
   deleteTaskChecklistItem(itemId: number) { return this.api.request<void>(`/checklist/${itemId}`, { method: "DELETE" }); }
   addTaskComment(taskId: number, _actorMemberId: string, _actorName: string, _actorAvatar: string, text: string) { return this.api.request<TaskComment>(`/tasks/${taskId}/comments`, { method: "POST", body: JSON.stringify({ text }) }); }
   rejectTaskReview(taskId: number, reason: string) { return this.api.request<TaskComment>(`/tasks/${taskId}/reject`, { method: "POST", body: JSON.stringify({ text: reason }) }); }
@@ -221,4 +224,8 @@ export class RestDataRepository implements DataRepository {
   async setGithubReviewers(projectId: string, repoId: number, number: number, add: string[], remove: string[]) { await this.api.request(this.githubPath(projectId, `/${repoId}/pulls/${number}/reviewers`), { method: "POST", body: JSON.stringify({ add, remove }) }); }
   getGithubFile(projectId: string, repoId: number, number: number, path: string) { return this.api.request<import("../types").GithubFileContent>(this.githubPath(projectId, `/${repoId}/pulls/${number}/file?path=${encodeURIComponent(path)}`)); }
   subscribeToGithub(projectId: string, onChange: () => void) { return this.realtime.subscribe(`github:${projectId}`, (message) => { if (message.type === "change") onChange(); }); }
+  listKudos(projectId: string) { return this.api.request<import("../types").Kudos[]>(`/projects/${encodeURIComponent(projectId)}/kudos`); }
+  sendKudos(projectId: string, input: { toMemberId: string; text: string; taskId?: number | null }) { return this.api.request<import("../types").Kudos>(`/projects/${encodeURIComponent(projectId)}/kudos`, { method: "POST", body: JSON.stringify(input) }); }
+  async setKudosHidden(kudosId: number, hidden: boolean) { await this.api.request(`/kudos/${kudosId}/hidden`, { method: "PUT", body: JSON.stringify({ hidden }) }); }
+  async deleteKudos(kudosId: number) { await this.api.request(`/kudos/${kudosId}`, { method: "DELETE" }); }
 }

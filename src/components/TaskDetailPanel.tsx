@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useProject, type Task, type TaskStatus, type TaskPriority, type Member } from "../context/ProjectContext";
 import { memberInfo } from "./TaskBoard";
 import Avatar from "./Avatar";
+import TaskCollaboration from "./TaskCollaboration";
 
 const commentEmojis = ["👍", "❤️", "😂", "🎉", "👀", "✅"];
 
@@ -161,7 +162,7 @@ export default function TaskDetailPanel({
       <div onClick={onClose} className="fixed inset-0 z-40" style={{ background: "rgba(15,23,42,0.4)" }} />
       <div
         className="fixed top-0 right-0 h-full z-50 flex flex-col"
-        style={{ width: "420px", maxWidth: "92vw", background: "var(--card-glass)", boxShadow: "-8px 0 24px rgba(0,0,0,0.16)", backdropFilter: "var(--panel-blur)", WebkitBackdropFilter: "var(--panel-blur)" }}
+        style={{ width: "420px", maxWidth: "92vw", background: "var(--surface-opaque)", boxShadow: "-8px 0 24px rgba(0,0,0,0.16)", backdropFilter: "var(--panel-blur)", WebkitBackdropFilter: "var(--panel-blur)" }}
       >
         <div className="flex items-center justify-between px-5 py-4 border-b" style={{ borderColor: "var(--border)" }}>
           <span className="text-xs font-700 uppercase tracking-widest" style={{ color: "var(--muted-foreground)", fontFamily: "var(--font-jetbrains)" }}>
@@ -259,6 +260,8 @@ export default function TaskDetailPanel({
               </div>
             )}
           </div>
+
+          <TaskCollaboration task={task} locked={locked} />
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4">
             <div>

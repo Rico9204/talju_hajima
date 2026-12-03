@@ -339,17 +339,21 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
                         </span>
                       </div>
 
-                      {task.checklist.length > 0 && (
-                        <div className="text-xs mt-2" style={{ color: "var(--muted-foreground)" }}>
-                          ☑ {task.checklist.filter((c) => c.done).length}/{task.checklist.length}
-                          {task.comments.length > 0 && ` · 💬 ${task.comments.length}`}
-                        </div>
-                      )}
-                      {task.checklist.length === 0 && task.comments.length > 0 && (
-                        <div className="text-xs mt-2" style={{ color: "var(--muted-foreground)" }}>
-                          💬 {task.comments.length}
-                        </div>
-                      )}
+                      {(() => {
+                        // 세부 업무·댓글·도우미·연결 파일 수를 한 줄로(있는 것만)
+                        const meta = [
+                          task.checklist.length > 0 && `☑ ${task.checklist.filter((c) => c.done).length}/${task.checklist.length}`,
+                          task.comments.length > 0 && `💬 ${task.comments.length}`,
+                          (task.helperIds?.length ?? 0) > 0 && `🤝 도우미 ${task.helperIds.length}`,
+                          (task.fileIds?.length ?? 0) > 0 && `📎 파일 ${task.fileIds.length}`,
+                        ].filter(Boolean);
+                        return meta.length > 0 && (
+                          <div className="text-xs mt-2" style={{ color: "var(--muted-foreground)" }}
+                            title={(task.helperIds?.length ?? 0) > 0 ? `도우미: ${task.helperIds.map((id) => memberInfo(team.members, id).name).join(", ")}` : undefined}>
+                            {meta.join(" · ")}
+                          </div>
+                        );
+                      })()}
 
                       {/* Move actions on hover */}
                       {!locked && (isManager || (task.status !== "done" && !!currentMember && task.assigneeIds.includes(currentMember.id))) && (
@@ -377,7 +381,7 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
 
                 {colTasks.length === 0 && (
                   <div className="p-4 text-center text-xs" style={{ border: `2px dashed color-mix(in srgb, ${col.color} 25%, transparent)`, color: "var(--muted-foreground)", borderRadius: "var(--radius)" }}>
-                    {colTasksUnfiltered === 0 ? "과제 없음" : "검색 결과가 없어요"}
+                    {colTasksUnfiltered === 0 ? "과제 없음" : "조건에 맞는 과제가 없어요"}
                   </div>
                 )}
                 </div>
