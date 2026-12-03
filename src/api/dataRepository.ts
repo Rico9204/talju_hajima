@@ -259,6 +259,8 @@ export interface DataRepository {
   getGithubStatus(): Promise<import("./types").GithubStatus>;
   // 깃허브 계정 연결 주소(브라우저를 그 주소로 보낸다). 연결을 마치면 returnTo 화면으로 돌아온다.
   startGithubConnect(returnTo: string): Promise<string>;
+  // 깃허브에서 돌아온 코드·state로 연결을 마친다(서버가 연결을 시작한 사람과 지금 로그인한 사람이 같은지 확인한다).
+  finishGithubConnect(code: string, state: string): Promise<{ login: string }>;
   disconnectGithub(): Promise<void>;
   listGithubRepos(projectId: string): Promise<import("./types").GithubRepo[]>;
   // 팀원과 연결한 깃허브 아이디(없으면 null): @멘션 후보, "아직 연결하지 않은 팀원" 표시

@@ -207,6 +207,7 @@ export class RestDataRepository implements DataRepository {
   // ── 깃허브 연동(워크스페이스 코드 리뷰) ──
   getGithubStatus() { return this.api.request<import("../types").GithubStatus>("/github/status"); }
   async startGithubConnect(returnTo: string) { return (await this.api.request<{ url: string }>("/github/connect", { method: "POST", body: JSON.stringify({ returnTo }) })).url; }
+  finishGithubConnect(code: string, state: string) { return this.api.request<{ login: string }>("/github/connect/complete", { method: "POST", body: JSON.stringify({ code, state }) }); }
   disconnectGithub() { return this.api.request<void>("/github/account", { method: "DELETE" }); }
   private githubPath(projectId: string, rest = "") { return `/projects/${encodeURIComponent(projectId)}/github/repos${rest}`; }
   listGithubMembers(projectId: string) { return this.api.request<import("../types").GithubMember[]>(`/projects/${encodeURIComponent(projectId)}/github/members`); }

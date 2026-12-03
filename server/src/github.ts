@@ -213,27 +213,48 @@ export class GithubService {
     }
   }
 
-  // 깃허브가 브라우저를 돌려보낸 뒤: 코드를 토큰으로 바꾸고, 그 계정을 저장한다. 돌아갈 화면 주소를 돌려준다.
+  // state: 연결을 시작한 사용자(sub)와 돌아갈 화면(rt). 10분 동안만 유효하다.
+  private async readState(state: string | undefined): Promise<{ userId: string; returnTo: string }> {
+    const { payload } = await jwtVerify(state ?? "", this.stateKey, { algorithms: ["HS256"] });
+    if (typeof payload.sub !== "string" || typeof payload.rt !== "string") throw new Error("state");
+    return { userId: payload.sub, returnTo: this.safeReturnTo(payload.rt) };
+  }
+
+  // 깃허브가 브라우저를 돌려보낸 뒤: 여기서는 저장하지 않고 코드와 state를 화면으로 넘긴다(돌아갈 화면 주소를 돌려준다).
+  // 저장은 화면이 로그인한 상태로 finishConnect를 부를 때 한다. state는 "누가 시작했는지"만 알고 누구 브라우저로 돌아왔는지는
+  // 모르므로, 여기서 바로 저장하면 남이 시작한 연결 링크를 누른 사람의 깃허브 계정이 링크를 만든 사람 계정에 붙는다.
   async completeConnect(code: string | undefined, state: string | undefined, denied: string | undefined): Promise<string> {
-    let userId: string;
     let returnTo: string;
     try {
-      const { payload } = await jwtVerify(state ?? "", this.stateKey, { algorithms: ["HS256"] });
-      if (typeof payload.sub !== "string" || typeof payload.rt !== "string") throw new Error("state");
-      userId = payload.sub;
-      returnTo = this.safeReturnTo(payload.rt);
+      ({ returnTo } = await this.readState(state));
     } catch {
       return withQuery(`${this.appUrl}/workspace?view=review`, { github: "error", reason: "expired" });
     }
     if (denied || !code) return withQuery(returnTo, { github: "error", reason: "denied" });
+    return withQuery(returnTo, { github: "confirm", code, state: state! });
+  }
+
+  // 화면이 로그인한 상태로 부른다: 연결을 시작한 사람과 지금 로그인한 사람이 같을 때만 코드를 토큰으로 바꿔 저장한다.
+  async finishConnect(userId: string, code: string, state: string): Promise<{ login: string }> {
+    this.require();
+    let starter: string;
+    try {
+      starter = (await this.readState(state)).userId;
+    } catch {
+      throw new BadRequestException({ message: "연결 시간이 지났습니다. 다시 시도해 주세요.", code: "github_connect_expired" });
+    }
+    if (starter !== userId) {
+      this.logger.warn(`다른 계정이 시작한 깃허브 연결을 거부했습니다(시작 ${starter}, 완료 시도 ${userId}).`);
+      throw new ForbiddenException({ message: "다른 계정에서 시작한 깃허브 연결이라 저장하지 않았습니다. 이 계정에서 다시 연결해 주세요.", code: "github_connect_mismatch" });
+    }
     try {
       const grant = await this.exchange({ code });
       const me = await this.call<{ id: number; login: string }>(`Bearer ${grant.access_token}`, "GET", "/user");
       await this.saveAccount(userId, me.id, me.login, grant);
-      return withQuery(returnTo, { github: "connected" });
+      return { login: me.login };
     } catch (error) {
       this.logger.warn(`깃허브 계정 연결 실패: ${error instanceof Error ? error.message : error}`);
-      return withQuery(returnTo, { github: "error", reason: "failed" });
+      throw new BadGatewayException({ message: "깃허브 계정을 연결하지 못했습니다. 다시 시도해 주세요.", code: "github_connect_failed" });
     }
   }
 
@@ -785,6 +806,11 @@ class ConnectDto {
   @IsOptional() @IsString() @MaxLength(2000) returnTo?: string;
 }
 
+class FinishConnectDto {
+  @IsString() @MaxLength(200) code!: string;
+  @IsString() @MaxLength(4000) state!: string;
+}
+
 class LinkRepoDto {
   @IsString() @MaxLength(300) repo!: string;
 }
@@ -844,10 +870,18 @@ export class GithubController {
     return { url: await this.github.connectUrl(userId, body.returnTo) };
   }
 
-  // 깃허브가 브라우저를 돌려보내는 주소(깃허브 앱의 Callback URL). 로그인 토큰이 없으므로 state(서명값)로 사용자를 안다.
+  // 깃허브가 브라우저를 돌려보내는 주소(깃허브 앱의 Callback URL). 로그인 토큰이 없으므로 저장하지 않고 화면으로 넘긴다.
   @Get("github/callback")
   async callback(@QueryParam("code") code: string | undefined, @QueryParam("state") state: string | undefined, @QueryParam("error") error: string | undefined, @Res() res: Response) {
     res.redirect(302, await this.github.completeConnect(code, state, error));
+  }
+
+  // 화면이 callback에서 받은 코드·state로 연결을 마친다(로그인한 본인이 시작한 연결만).
+  @Post("github/connect/complete")
+  @UseGuards(AuthGuard)
+  @HttpCode(200)
+  finishConnect(@UserId() userId: string, @Body() body: FinishConnectDto) {
+    return this.github.finishConnect(userId, body.code, body.state);
   }
 
   @Delete("github/account")
