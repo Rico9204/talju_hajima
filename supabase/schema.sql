@@ -6329,3 +6329,7 @@ end $$;
 revoke all on function public.resolve_file_comment(bigint, boolean) from public, anon;
 grant execute on function public.resolve_file_comment(bigint, boolean) to authenticated;
 
+
+-- ===== 과제 시작일(WBS 타임라인) =====
+-- 과제에 연결한 파일은 위의 task_files·set_task_file을 쓴다.
+alter table public.tasks add column if not exists start_date date;

@@ -229,3 +229,23 @@ test('과제 만들기 창: 우선순위·마감일·태그·세부 업무까지
   assert.deepEqual(t.checklist.map((i) => [i.text, i.assigneeMemberId]), [['슬라이드', s.member.memberId], ['대본', null]]); // 빈 줄은 빼고, 과제 담당자가 아니면 담당자 없음
   await call(s.leader, 'DELETE', `/tasks/${t.id}`);
 });
+
+// 팀장만 담당자인 과제(앞의 테스트가 처음 과제를 지우므로 새로 만든다).
+const newTask = async (title, extra = {}) => (await call(s.leader, 'POST', `/projects/${s.p}/tasks`, { title, assigneeIds: [s.leader.memberId], status: 'todo', ...extra })).body;
+
+test('시작일은 서버에 저장돼 팀원 모두에게 같게 보인다(만들 때·고칠 때, null이면 지움)', async () => {
+  const read = async (user, id) => (await call(user, 'GET', `/projects/${s.p}/tasks`)).body.find((t) => t.id === id);
+  const withStart = await newTask('시작일 함께', { startDate: '2026-11-30' });
+  assert.equal(withStart.startDate, '2026-11-30');
+  assert.equal((await call(s.leader, 'POST', `/projects/${s.p}/tasks`, { title: '형식 오류', assigneeIds: [s.leader.memberId], status: 'todo', startDate: '11/30' })).status, 400);
+
+  const task = await newTask('시작일 나중에');
+  assert.equal(task.startDate, null);
+  assert.equal((await call(s.leader, 'PATCH', `/tasks/${task.id}`, { startDate: '2026-12-01' })).status, 204);
+  assert.equal((await read(s.member, task.id)).startDate, '2026-12-01');
+  for (const bad of ['12/01', '2026-02-30', '2026-12-01T00:00:00Z']) assert.equal((await call(s.leader, 'PATCH', `/tasks/${task.id}`, { startDate: bad })).status, 400, bad);
+  assert.equal((await call(s.leader, 'PATCH', `/tasks/${task.id}`, { startDate: null })).status, 204);
+  assert.equal((await read(s.leader, task.id)).startDate, null);
+  await call(s.leader, 'DELETE', `/tasks/${withStart.id}`);
+  await call(s.leader, 'DELETE', `/tasks/${task.id}`);
+});

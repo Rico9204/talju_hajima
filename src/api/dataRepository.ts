@@ -132,7 +132,7 @@ export interface DataRepository {
   updateTaskStatus(taskId: number, status: TaskStatus): Promise<void>;
   updateTaskDetails(
     taskId: number,
-    patch: Partial<{ title: string; assigneeIds: string[]; priority: TaskPriority; due: string; tags: string[] }>
+    patch: Partial<{ title: string; assigneeIds: string[]; priority: TaskPriority; due: string; tags: string[]; startDate: string }>
   ): Promise<void>;
   deleteTask(taskId: number): Promise<void>;
   // 세부 업무(체크리스트 항목). 담당자는 그 과제의 담당자 중 한 명 또는 null

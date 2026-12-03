@@ -3,10 +3,13 @@ import { useNavigate } from "react-router-dom";
 import type { FileVersion, Member, Task, WorkspaceFile } from "../api/types";
 import { useProject } from "../context/ProjectContext";
 import Avatar from "./Avatar";
+import WorkspaceFilePickerModal from "./WorkspaceFilePickerModal";
+import TaskFileEditorHost from "./TaskFileEditorHost";
 
 // 과제 상세의 "도우미"와 "연결된 파일".
 // 도우미는 주 담당이 아니지만 그 과제를 돕는 팀원이다(담당자 권한은 없다). 본인이 "내가 도울게요"로 신청하거나,
 // 팀장·부팀장·담당자가 지정한다. 연결된 파일은 워크스페이스 파일이고, 버전마다 올린 사람이 담당자인지 도우미인지 표시한다.
+// 파일은 폴더별 선택 창에서 여러 개를 한 번에 고르고, 파일 이름을 누르면 이 화면에서 바로 편집기를 연다.
 const MAX_VERSIONS = 4;
 const ROLE_BADGE = {
   담당: { style: { background: "var(--primary)", color: "#fff" }, title: "이 과제의 담당자가 올린 버전" },
@@ -25,14 +28,15 @@ function versionMember(version: FileVersion, members: Member[]): Member | undefi
 }
 
 export default function TaskCollaboration({ task, locked }: { task: Task; locked: boolean }) {
-  const { team, files, currentMember, isManager, setTaskHelper, setTaskFile } = useProject();
+  const { team, files, folders, currentMember, isManager, setTaskHelper, setTaskFile, updateTaskFiles } = useProject();
   const navigate = useNavigate();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [picking, setPicking] = useState<"helper" | "file" | null>(null);
-  const [fileQuery, setFileQuery] = useState("");
-  useEffect(() => { setError(""); setNotice(""); setPicking(null); setFileQuery(""); }, [task.id]);
+  const [picking, setPicking] = useState<"helper" | null>(null);
+  const [filePickerBase, setFilePickerBase] = useState<number[] | null>(null); // 선택 창을 연 때의 연결 목록(null이면 닫힘)
+  const [editingFile, setEditingFile] = useState<WorkspaceFile | null>(null);
+  useEffect(() => { setError(""); setNotice(""); setPicking(null); setFilePickerBase(null); setEditingFile(null); }, [task.id]);
   useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(""), 3500); return () => clearTimeout(t); }, [notice]);
 
   const members = team.members;
@@ -46,8 +50,15 @@ export default function TaskCollaboration({ task, locked }: { task: Task; locked
   const helpers = helperIds.map((id) => members.find((m) => m.id === id)).filter((m): m is Member => !!m);
   const helperCandidates = members.filter((m) => m.userId !== null && !task.assigneeIds.includes(m.id) && !helperIds.includes(m.id));
   const linkedFiles = fileIds.map((id) => files.find((f) => f.id === id)).filter((f): f is WorkspaceFile => !!f);
-  const q = fileQuery.trim().toLowerCase();
-  const fileCandidates = files.filter((f) => !fileIds.includes(f.id) && (!q || f.name.toLowerCase().includes(q))).slice(0, 30);
+
+  // 선택 창에서 바꾼 것만 보낸다 — 창을 연 뒤 다른 사람이 연결한 파일은 그대로 남는다.
+  function confirmFiles(nextIds: number[]) {
+    const base = filePickerBase ?? [];
+    setFilePickerBase(null);
+    const add = nextIds.filter((id) => !base.includes(id));
+    const remove = base.filter((id) => !nextIds.includes(id));
+    if (add.length || remove.length) void run(() => updateTaskFiles(task.id, add, remove), "연결된 파일을 바꿨어요.");
+  }
 
   async function run(action: () => Promise<void>, success?: string) {
     if (busy) return;
@@ -120,30 +131,11 @@ export default function TaskCollaboration({ task, locked }: { task: Task; locked
         <div className="flex items-center justify-between mb-1.5">
           <div className={sectionTitle} style={muted}>연결된 파일 {linkedFiles.length > 0 && linkedFiles.length}</div>
           {canLinkFiles && (
-            <button type="button" onClick={() => setPicking(picking === "file" ? null : "file")} aria-expanded={picking === "file"}
-              className="text-xs px-2.5 py-0.5" style={{ background: "var(--muted)", borderRadius: "20px", ...muted }}>+ 파일 연결</button>
+            <button type="button" disabled={busy} onClick={() => setFilePickerBase(fileIds)} aria-haspopup="dialog"
+              className="text-xs px-2.5 py-0.5 disabled:opacity-50" style={{ background: "var(--muted)", borderRadius: "20px", ...muted }}>+ 파일 연결</button>
           )}
         </div>
-        {picking === "file" && (
-          <div className="mb-2 p-2" style={{ background: "var(--muted)", borderRadius: "10px" }}>
-            <input value={fileQuery} onChange={(e) => setFileQuery(e.target.value)} placeholder="워크스페이스 파일 이름으로 찾기" autoFocus
-              className="w-full text-xs px-3 py-1.5 border outline-none mb-1.5" style={{ borderColor: "var(--border)", borderRadius: "20px", background: "var(--background)" }} />
-            <div className="grid gap-1 max-h-48 overflow-y-auto">
-              {fileCandidates.length === 0 && <span className="text-xs px-1" style={muted}>{files.length === 0 ? "워크스페이스에 파일이 없어요. 먼저 워크스페이스에 결과물을 올려 주세요." : "검색 결과가 없어요."}</span>}
-              {fileCandidates.map((f) => {
-                const latest = [...(f.versions ?? [])].sort((a, b) => b.id - a.id)[0];
-                return (
-                  <button key={f.id} type="button" disabled={busy} onClick={() => void run(async () => { await setTaskFile(task.id, f.id, true); setPicking(null); setFileQuery(""); }, `${f.name} 파일을 연결했어요.`)}
-                    className="text-left text-xs px-2 py-1.5 disabled:opacity-50" style={{ background: "var(--card)", borderRadius: "6px" }}>
-                    <span className="block truncate font-600">📄 {f.name}</span>
-                    <span className="block text-[10px]" style={muted}>버전 {f.versions?.length ?? 0}개{latest ? ` · 최근 ${latest.uploadedBy} (${latest.date})` : ""}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-        {linkedFiles.length === 0 && picking !== "file" && (
+        {linkedFiles.length === 0 && (
           <span className="text-xs" style={muted}>
             {canLinkFiles ? "결과물 파일을 연결하면 누가 어떤 버전을 올렸는지 여기서 볼 수 있어요."
               : locked ? "연결된 파일이 없어요."
@@ -157,8 +149,8 @@ export default function TaskCollaboration({ task, locked }: { task: Task; locked
               return (
                 <li key={f.id} className="p-2.5" style={{ background: "var(--muted)", borderRadius: "10px" }}>
                   <div className="flex items-center gap-2">
-                    <button type="button" onClick={() => openFile(f)}
-                      className="text-xs font-700 truncate text-left underline underline-offset-2 flex-1 min-w-0" title="워크스페이스에서 열기">📄 {f.name}</button>
+                    <button type="button" onClick={() => setEditingFile(f)}
+                      className="text-xs font-700 truncate text-left underline underline-offset-2 flex-1 min-w-0" title="이 화면에서 바로 편집기 열기">📄 {f.name}</button>
                     {canLinkFiles && (
                       <button type="button" disabled={busy} onClick={() => void run(() => setTaskFile(task.id, f.id, false))}
                         className="text-[11px] shrink-0 underline disabled:opacity-50" style={muted}>연결 끊기</button>
@@ -196,6 +188,10 @@ export default function TaskCollaboration({ task, locked }: { task: Task; locked
       </div>
       {notice && <p role="status" className="text-xs mb-3 px-3 py-2 rounded-lg" style={{ background: "#16a34a18", color: "#15803d" }}>✓ {notice}</p>}
       {error && <p role="alert" className="text-xs mb-3" style={{ color: "#ef4444" }}>{error}</p>}
+      {filePickerBase && (
+        <WorkspaceFilePickerModal folders={folders} files={files} initialSelectedIds={filePickerBase} onConfirm={confirmFiles} onClose={() => setFilePickerBase(null)} />
+      )}
+      <TaskFileEditorHost file={editingFile} locked={locked} onClose={() => setEditingFile(null)} />
     </>
   );
 }

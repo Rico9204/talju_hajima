@@ -117,6 +117,17 @@ test('과제·일정 변경 알림: 목록을 다시 받도록 "바뀜"이 온�
   assert.equal(change.data.op, 'INSERT');
 });
 
+test('과제에 파일을 연결하면 과제 채널에 "바뀜"이 온다', async () => {
+  const member = await connect(s.member);
+  await join(member, `tasks:${s.projectId}`);
+  const task = (await call(s.leader, 'POST', `/projects/${s.p}/tasks`, { title: '파일 과제', assigneeIds: [s.leader.memberId], status: 'todo' })).body;
+  await member.next((m) => m.type === 'change' && m.data.id === task.id);
+  const fileId = Number((await pg.query("insert into public.files(project_id, name, type, uploader, avatar, size) values ($1, 'a.txt', 'doc', 'u', 'a', '1KB') returning id", [s.projectId])).rows[0].id);
+  assert.equal((await call(s.leader, 'PUT', `/tasks/${task.id}/files/${fileId}`, { active: true })).status, 204);
+  const change = await member.next((m) => m.type === 'change' && m.topic === `tasks:${s.projectId}` && m.data.id === task.id);
+  assert.equal(change.data.op, 'INSERT');
+});
+
 test('접속 상태: 키와 팀원 id는 서버가 정해 위장할 수 없다', async () => {
   const leader = await connect(s.leader);
   const member = await connect(s.member);

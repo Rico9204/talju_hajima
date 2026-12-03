@@ -86,6 +86,7 @@ type DropSpot = { into: number | "root" } | { kind: "folder" | "file"; id: numbe
 export interface WorkspaceFocus {
   fileId: number;
   folderId: number | null;
+  openEditor?: boolean;
 }
 
 export interface FileClipboard {
@@ -930,14 +931,48 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id, currentMember?.id]);
 
+  const autoOpenedFocusKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (focusFile) {
       setCurrentFolderId(focusFile.folderId);
       setSelected(focusFile.fileId);
       setDetailTab("versions");
       setFilterTag(null);
+      if (!focusFile.openEditor) {
+        autoOpenedFocusKeyRef.current = null;
+      }
+    } else {
+      autoOpenedFocusKeyRef.current = null;
     }
   }, [focusFile]);
+
+  // 과제 상세 등에서 ?edit=1 로 넘어온 경우 해당 파일의 내장 편집기(또는 미리보기)를 즉시 연다.
+  useEffect(() => {
+    if (!focusFile?.openEditor) return;
+    const key = `${project.id}:${focusFile.folderId ?? "root"}:${focusFile.fileId}`;
+    if (autoOpenedFocusKeyRef.current === key) return;
+    const target = files.find((f) => f.id === focusFile.fileId);
+    if (!target) return;
+    autoOpenedFocusKeyRef.current = key;
+
+    const collabKind = collabKindOf(target.name);
+    if (collabKind || isHwpxName(target.name) || isCodeFile(target.name)) {
+      void startQuickEdit(target, "main");
+    } else if (isOfficeEditable(target.name)) {
+      if (officeEnabled) {
+        setOfficeEditingFile({ id: target.id, name: target.name });
+      } else {
+        setShowDetailsPane(true);
+        setClipboardMessage("오피스 웹 편집기(OnlyOffice)가 설정되지 않아 미리보기 패널을 열었습니다.");
+      }
+    } else if (isPresentationFile(target.name)) {
+      setPresentingFile(target);
+    } else {
+      setShowDetailsPane(true);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusFile, files, project.id, officeEnabled]);
 
   const currentFolder = currentFolderId !== null ? folders.find((f) => f.id === currentFolderId) || null : null;
   const scoped = files.filter((f) => f.folderId === currentFolderId);
