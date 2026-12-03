@@ -13,6 +13,16 @@ before(async () => {
 });
 after(async () => { await app?.close(); await pg?.close(); });
 
+// 칭찬은 최종 동료 평가를 낸 뒤에만(DB 함수 send_kudos가 확인). 팀원은 아직 안 냈고, 팀장은 여기서 낸다.
+const submitFinal = (user) => pg.query("insert into public.peer_evaluation_submissions(project_id, evaluator_id, phase) values ($1, $2, 'final')", [s.projectId, user.memberId]);
+
+test('최종 동료 평가를 내기 전에는 칭찬 카드를 보낼 수 없다', async () => {
+  const res = await call(s.member, 'POST', `/projects/${s.p}/kudos`, { toMemberId: s.leader.memberId, text: '고마워요' });
+  assert.equal(res.status, 400);
+  assert.match(String(res.body.message), /최종 동료 평가를 제출한 뒤/);
+  await submitFinal(s.leader);
+});
+
 test('칭찬 카드 보내기와 목록: 보낸 사람은 서버가 정하고, 과제 제목이 함께 온다', async () => {
   const task = (await call(s.leader, 'POST', `/projects/${s.p}/tasks`, { title: '자료 조사', assigneeIds: [s.member.memberId], status: 'todo' })).body;
   const sent = await call(s.leader, 'POST', `/projects/${s.p}/kudos`, { toMemberId: s.member.memberId, text: ' 자료 정리 최고예요 ', taskId: task.id });
