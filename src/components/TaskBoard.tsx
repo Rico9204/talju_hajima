@@ -4,6 +4,7 @@ import TaskDetailPanel from "./TaskDetailPanel";
 import ConfirmDialog from "./ConfirmDialog";
 import Avatar from "./Avatar";
 import WindowPanel from "./WindowPanel";
+import WbsSection from "./wbs/WbsSection";
 
 export function memberInfo(members: Member[], id: string): { name: string; avatar: string; avatarUrl: string | null; color: string } {
   const m = members.find((m) => m.id === id);
@@ -517,6 +518,14 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
         </p>
       </WindowPanel>
       )}
+
+      <WbsSection
+        projectName={project.name}
+        tasks={tasks}
+        members={team.members}
+        cardStyle={cardStyle}
+        onSelectTask={(taskId) => setSelectedTaskId(taskId)}
+      />
 
       {selectedTask && (
         <TaskDetailPanel
