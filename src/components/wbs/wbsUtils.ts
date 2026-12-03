@@ -1,5 +1,4 @@
 import type { Member, Task, TaskStatus } from "../../api/types";
-import { getTaskStartDate } from "../../lib/taskStartDates";
 
 export type WbsViewMode = "tree" | "timeline";
 export type WbsGroupBy = "tag" | "status" | "assignee";
@@ -158,12 +157,10 @@ export function computeTaskProgress(task: Task): number {
 }
 
 export function resolveTaskDates(
-  task: Task,
-  projectId?: string
+  task: Task
 ): { startDate: string | null; dueDate: string | null; durationDays: number | null } {
   const dueDate = extractIsoDate(task.due);
-  const customStart = projectId ? getTaskStartDate(projectId, task.id) : null;
-  const createdDate = customStart ?? extractIsoDate(task.createdAt);
+  const createdDate = task.startDate ?? extractIsoDate(task.createdAt);
 
   if (!dueDate && !createdDate) {
     return { startDate: null, dueDate: null, durationDays: null };
@@ -186,7 +183,7 @@ export function resolveTaskDates(
   };
 }
 
-function buildTaskItem(task: Task, wbsNumber: string, members: Member[], projectId?: string): WbsTaskItem {
+function buildTaskItem(task: Task, wbsNumber: string, members: Member[]): WbsTaskItem {
   const assignees: WbsAssignee[] = task.assigneeIds
     .map((id) => members.find((m) => m.id === id))
     .filter((m): m is Member => Boolean(m))
@@ -194,7 +191,7 @@ function buildTaskItem(task: Task, wbsNumber: string, members: Member[], project
   const primaryMember = assignees[0];
   const ownerName = assignees.length > 0 ? assignees.map((a) => a.name).join(", ") : task.assignee || "미지정";
   const ownerColor = primaryMember?.color ?? "#454b6e";
-  const { startDate, dueDate, durationDays } = resolveTaskDates(task, projectId);
+  const { startDate, dueDate, durationDays } = resolveTaskDates(task);
   const daysRemaining = computeDaysRemaining(dueDate);
   const progress = computeTaskProgress(task);
   const subItems: WbsSubItem[] = task.checklist.map((item, idx) => ({
@@ -225,11 +222,10 @@ function summarizeGroup(
   title: string,
   color: string,
   groupTasks: Task[],
-  members: Member[],
-  projectId?: string
+  members: Member[]
 ): WbsGroup {
   const wbsNumber = String(index + 1);
-  const items = groupTasks.map((task, i) => buildTaskItem(task, `${wbsNumber}.${i + 1}`, members, projectId));
+  const items = groupTasks.map((task, i) => buildTaskItem(task, `${wbsNumber}.${i + 1}`, members));
   const progress = items.length > 0 ? Math.round(items.reduce((sum, item) => sum + item.progress, 0) / items.length) : 0;
   const nearestDeadline = findNearestDeadline(items);
 
@@ -253,7 +249,7 @@ function summarizeGroup(
   };
 }
 
-export function buildWbsGroups(tasks: Task[], members: Member[], groupBy: WbsGroupBy, projectId?: string): WbsGroup[] {
+export function buildWbsGroups(tasks: Task[], members: Member[], groupBy: WbsGroupBy): WbsGroup[] {
   if (tasks.length === 0) return [];
 
   if (groupBy === "status") {
@@ -263,7 +259,7 @@ export function buildWbsGroups(tasks: Task[], members: Member[], groupBy: WbsGro
         list: tasks.filter((t) => t.status === meta.id),
       }))
       .filter((entry) => entry.list.length > 0)
-      .map((entry, idx) => summarizeGroup(`status-${entry.meta.id}`, idx, entry.meta.label, entry.meta.color, entry.list, members, projectId));
+      .map((entry, idx) => summarizeGroup(`status-${entry.meta.id}`, idx, entry.meta.label, entry.meta.color, entry.list, members));
   }
 
   if (groupBy === "assignee") {
@@ -278,7 +274,7 @@ export function buildWbsGroups(tasks: Task[], members: Member[], groupBy: WbsGro
     if (unassigned.length > 0) {
       groups.push({ id: "member-unassigned", title: "미지정", color: "#64748b", list: unassigned });
     }
-    return groups.map((g, idx) => summarizeGroup(g.id, idx, g.title, g.color, g.list, members, projectId));
+    return groups.map((g, idx) => summarizeGroup(g.id, idx, g.title, g.color, g.list, members));
   }
 
   // Default: group by first tag (단계/분류별)
@@ -314,7 +310,7 @@ export function buildWbsGroups(tasks: Task[], members: Member[], groupBy: WbsGro
       list: untagged,
     });
   }
-  return entries.map((e, idx) => summarizeGroup(e.id, idx, e.title, e.color, e.list, members, projectId));
+  return entries.map((e, idx) => summarizeGroup(e.id, idx, e.title, e.color, e.list, members));
 }
 
 export interface CalendarDayCell {

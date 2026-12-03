@@ -1,7 +1,6 @@
 import type { EvaluationPhase, EvaluationEntry, EvaluationData, AdminApplicationInput, JoinCode } from "../api/types";
 import { createContext, useContext, useEffect, useState, useRef, useMemo, type ReactNode } from "react";
 import { dataRepository } from "../api";
-import { setTaskStartDate } from "../lib/taskStartDates";
 import type {
   Project,
   NewProjectInput,
@@ -152,6 +151,7 @@ interface ProjectContextValue {
     taskId: number,
     patch: Partial<{ title: string; assigneeIds: string[]; priority: TaskPriority; due: string; tags: string[] }>
   ) => Promise<void>;
+  updateTaskFiles: (taskId: number, add: number[], remove: number[]) => Promise<void>;
   deleteTask: (taskId: number) => Promise<void>;
   addTaskChecklistItem: (taskId: number, text: string) => Promise<void>;
   toggleTaskChecklistItem: (taskId: number, itemId: number, done: boolean) => Promise<void>;
@@ -1047,10 +1047,8 @@ function ProjectDataProvider({ children }: { children: ReactNode }) {
       assigneeIds: input.assigneeIds,
       status: input.status,
     });
-    if (input.startDate) {
-      setTaskStartDate(projectId, created.id, input.startDate);
-    }
-    const detailPatch: Partial<{ due: string; tags: string[] }> = {};
+    const detailPatch: Partial<{ startDate: string; due: string; tags: string[] }> = {};
+    if (input.startDate) detailPatch.startDate = input.startDate;
     if (input.due) detailPatch.due = input.due;
     if (input.tags && input.tags.length > 0) detailPatch.tags = input.tags;
     if (Object.keys(detailPatch).length > 0) {
@@ -1073,6 +1071,11 @@ function ProjectDataProvider({ children }: { children: ReactNode }) {
   ) {
     if (!isManager) return;
     await dataRepository.updateTaskDetails(taskId, patch);
+    await refreshTasks();
+  }
+
+  async function updateTaskFiles(taskId: number, add: number[], remove: number[]) {
+    await dataRepository.updateTaskFiles(taskId, add, remove);
     await refreshTasks();
   }
 
@@ -1453,6 +1456,7 @@ function ProjectDataProvider({ children }: { children: ReactNode }) {
         addTask,
         moveTask,
         updateTaskDetails,
+        updateTaskFiles,
         deleteTask,
         addTaskChecklistItem,
         toggleTaskChecklistItem,

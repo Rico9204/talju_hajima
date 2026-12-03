@@ -15,6 +15,10 @@ begin
   if project is null and tg_table_name = 'task_comment_reactions' then
     select t.project_id into project from public.task_comments c join public.tasks t on t.id = c.task_id where c.id = (rec->>'comment_id')::bigint;
   end if;
+  -- 과제에 연결한 파일에도 project_id 칸이 없다. 과제가 함께 지워진 경우는 과제 삭제 알림이 대신한다.
+  if project is null and tg_table_name = 'task_files' then
+    select t.project_id into project from public.tasks t where t.id = (rec->>'task_id')::bigint;
+  end if;
   if project is null then return null; end if;
   foreach k in array tg_argv loop
     keys := keys || jsonb_build_object(k, rec->k);
@@ -51,6 +55,9 @@ create trigger realtime_notify after insert or update or delete on public.files
 drop trigger if exists realtime_notify on public.task_comment_reactions;
 create trigger realtime_notify after insert or delete on public.task_comment_reactions
   for each row execute function public.realtime_notify('comment_id', 'member_id', 'emoji');
+drop trigger if exists realtime_notify on public.task_files;
+create trigger realtime_notify after insert or delete on public.task_files
+  for each row execute function public.realtime_notify('task_id', 'file_id');
 
 -- ── 웹 푸시(pg_net 대체) ──
 -- supabase/schema.sql의 push_to_members는 pg_net의 net.http_post로 Vercel 함수(/api/push)에 보낸다.

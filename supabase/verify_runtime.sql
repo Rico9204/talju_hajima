@@ -18,7 +18,8 @@ with required_functions(label, signature) as (
     ('admin roster', 'public.list_admins()'),
     ('admin revoke', 'public.revoke_admin(uuid)'),
     ('workspace folder move', 'public.move_workspace_folder(bigint,bigint)'),
-    ('workspace manual order', 'public.reorder_workspace_items(text,bigint[])')
+    ('workspace manual order', 'public.reorder_workspace_items(text,bigint[])'),
+    ('task file links', 'public.update_task_files(bigint,bigint[],bigint[])')
 ), checks as (
   select 'function'::text as kind, label as item, to_regprocedure(signature) is not null as ready
   from required_functions

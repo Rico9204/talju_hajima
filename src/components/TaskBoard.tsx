@@ -58,7 +58,7 @@ export default function TaskBoard({
 } = {}) {
   const {
     project, team, isManager, currentMember,
-    tasks, addTask, updateTaskDetails, moveTask, deleteTask,
+    tasks, addTask, updateTaskDetails, updateTaskFiles, moveTask, deleteTask,
     toggleTaskChecklistItem, addTaskChecklistItem, deleteTaskChecklistItem, addTaskComment, toggleTaskCommentReaction,
     toggleTaskTeamSchedule, toggleTaskPersonalSchedule, openMemberProfile, markSectionViewed,
   } = useProject();
@@ -164,7 +164,6 @@ export default function TaskBoard({
 
       {/* Primary View: WBS Map (with + button in top-right to open/close Kanban Board) */}
       <WbsSection
-        projectId={project.id}
         projectName={project.name}
         tasks={tasks}
         members={team.members}
@@ -537,6 +536,7 @@ export default function TaskBoard({
           onToggleChecklist={(itemId, done) => void run(() => toggleTaskChecklistItem(selectedTask.id, itemId, done))}
           onAddChecklistItem={(text) => run(() => addTaskChecklistItem(selectedTask.id, text), "체크리스트 항목을 추가하지 못했습니다.")}
           onDeleteChecklistItem={(itemId) => void run(() => deleteTaskChecklistItem(selectedTask.id, itemId), "체크리스트 항목을 삭제하지 못했습니다.")}
+          onUpdateFiles={(add, remove) => void run(() => updateTaskFiles(selectedTask.id, add, remove), "파일 연결을 저장하지 못했습니다.")}
           onAddComment={(text) => run(() => addTaskComment(selectedTask.id, text), "댓글을 남기지 못했습니다.")}
           onToggleCommentReaction={(commentId, emoji) => void run(() => toggleTaskCommentReaction(commentId, emoji))}
           onToggleTeamSchedule={(checked) => void run(() => toggleTaskTeamSchedule(selectedTask.id, checked))}

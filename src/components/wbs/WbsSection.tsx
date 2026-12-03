@@ -6,7 +6,6 @@ import WbsTreeView from "./WbsTreeView";
 import { buildWbsGroups, type WbsGroupBy, type WbsViewMode } from "./wbsUtils";
 
 export default function WbsSection({
-  projectId,
   projectName,
   tasks,
   members,
@@ -23,7 +22,6 @@ export default function WbsSection({
   onAddChecklistItem,
   onToggleChecklist,
 }: {
-  projectId: string;
   projectName: string;
   tasks: Task[];
   members: Member[];
@@ -44,7 +42,7 @@ export default function WbsSection({
   const hasAnyTag = useMemo(() => tasks.some((t) => t.tags.some((tag) => tag.trim().length > 0)), [tasks]);
   const [groupBy, setGroupBy] = useState<WbsGroupBy>(() => (hasAnyTag ? "tag" : "status"));
 
-  const groups = useMemo(() => buildWbsGroups(tasks, members, groupBy, projectId), [tasks, members, groupBy, projectId]);
+  const groups = useMemo(() => buildWbsGroups(tasks, members, groupBy), [tasks, members, groupBy]);
   const doneTasks = useMemo(() => tasks.filter((t) => t.status === "done").length, [tasks]);
   const existingTags = useMemo(
     () => Array.from(new Set(tasks.flatMap((t) => t.tags.map((tag) => tag.trim()).filter(Boolean)))),

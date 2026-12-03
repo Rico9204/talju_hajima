@@ -208,6 +208,8 @@ export interface Task {
   avatar: string;
   priority: TaskPriority;
   due: string;
+  startDate?: string | null; // 시작일(YYYY-MM-DD)
+  linkedFileIds?: number[]; // 과제에 연결한 워크스페이스 파일
   tags: string[];
   status: TaskStatus;
   color: string;

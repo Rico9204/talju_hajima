@@ -1,6 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Patch, Post, Put, Query as QueryParam, UseGuards } from "@nestjs/common";
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateIf,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateIf,
 } from "class-validator";
 import { TODAY_SQL, myMember } from "./actor.js";
 import { AuthGuard, UserId } from "./auth.js";
@@ -29,6 +29,13 @@ class TaskPatchDto {
   @IsOptional() @IsIn(PRIORITIES) priority?: string;
   @IsOptional() @IsString() @MaxLength(30) due?: string;
   @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({ each: true }) @MaxLength(30, { each: true }) tags?: string[];
+  @IsOptional() @Matches(DATE) @IsISO8601({ strict: true }) startDate?: string | null; // null이면 지운다
+}
+
+// 과제에 연결한 파일 중 바뀐 것만(새로 연결·해제).
+class TaskFilesDto {
+  @IsOptional() @IsArray() @ArrayMaxSize(100) @IsInt({ each: true }) add?: number[];
+  @IsOptional() @IsArray() @ArrayMaxSize(100) @IsInt({ each: true }) remove?: number[];
 }
 
 class TextDto {
@@ -72,11 +79,12 @@ class EventPatchDto {
   @IsOptional() @IsBoolean() hideTitle?: boolean;
 }
 
-// 과제 + 담당자 + 체크리스트 + 댓글(+반응). 읽기 권한(RLS)이 그대로 걸린다.
+// 과제 + 담당자 + 체크리스트 + 연결한 파일 + 댓글(+반응). 읽기 권한(RLS)이 그대로 걸린다.
 const TASKS_SQL = `
   select t.*,
     coalesce((select jsonb_agg(jsonb_build_object('member_id', a.member_id)) from public.task_assignees a where a.task_id = t.id), '[]'::jsonb) as task_assignees,
     coalesce((select jsonb_agg(to_jsonb(c) order by c.id) from public.task_checklist_items c where c.task_id = t.id), '[]'::jsonb) as task_checklist_items,
+    coalesce((select jsonb_agg(f.file_id order by f.created_at, f.file_id) from public.task_files f where f.task_id = t.id), '[]'::jsonb) as task_files,
     coalesce((select jsonb_agg(to_jsonb(cm) || jsonb_build_object('task_comment_reactions',
       coalesce((select jsonb_agg(jsonb_build_object('member_id', r.member_id, 'emoji', r.emoji))
         from public.task_comment_reactions r where r.comment_id = cm.id), '[]'::jsonb)) order by cm.id)
@@ -137,6 +145,7 @@ export class TasksController {
       if (patch.priority !== undefined) updates.priority = patch.priority;
       if (patch.due !== undefined) updates.due = patch.due;
       if (patch.tags !== undefined) updates.tags = patch.tags;
+      if (patch.startDate !== undefined) updates.start_date = patch.startDate;
       if (patch.assigneeIds !== undefined) {
         const first = await firstAssignee(query, patch.assigneeIds[0]);
         updates.assignee = first.name;
@@ -153,6 +162,13 @@ export class TasksController {
         await query("insert into public.task_assignees(task_id, member_id) select $1, unnest($2::uuid[])", [taskId, patch.assigneeIds]);
       }
     });
+  }
+
+  // 권한(팀원)과 같은 프로젝트의 파일인지는 DB 함수가 확인한다.
+  @Patch("tasks/:taskId/files")
+  @HttpCode(204)
+  async updateFiles(@UserId() userId: string, @Param("taskId", ParseIntPipe) taskId: number, @Body() body: TaskFilesDto) {
+    await this.db.asUser(userId, (query) => query("select public.update_task_files($1::bigint, $2::bigint[], $3::bigint[])", [taskId, body.add ?? [], body.remove ?? []]));
   }
 
   // 과제에 연결된 팀·개인 일정도 함께 지운다(연결은 ON DELETE SET NULL이라 과제만 지우면 일정이 남는다).

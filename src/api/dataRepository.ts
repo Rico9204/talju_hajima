@@ -129,8 +129,9 @@ export interface DataRepository {
   updateTaskStatus(taskId: number, status: TaskStatus): Promise<void>;
   updateTaskDetails(
     taskId: number,
-    patch: Partial<{ title: string; assigneeIds: string[]; priority: TaskPriority; due: string; tags: string[] }>
+    patch: Partial<{ title: string; assigneeIds: string[]; priority: TaskPriority; due: string; tags: string[]; startDate: string }>
   ): Promise<void>;
+  updateTaskFiles(taskId: number, add: number[], remove: number[]): Promise<void>;
   deleteTask(taskId: number): Promise<void>;
   addTaskChecklistItem(taskId: number, text: string): Promise<ChecklistItem>;
   toggleTaskChecklistItem(itemId: number, done: boolean): Promise<void>;

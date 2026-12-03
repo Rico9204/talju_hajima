@@ -227,7 +227,8 @@ export class RealtimeHub implements OnModuleDestroy {
   private onNotification(raw: string): void {
     let n: Notification;
     try { n = JSON.parse(raw); } catch { return; }
-    const topicTable = n.table === "message_reactions" ? "chat_messages" : n.table;
+    // 반응은 메시지 채널로, 과제에 연결한 파일은 과제 채널로 보낸다.
+    const topicTable = n.table === "message_reactions" ? "chat_messages" : n.table === "task_files" ? "tasks" : n.table;
     const topic = `${topicTable}:${n.project}`;
     for (const conn of this.subscribers.get(topic) ?? []) this.enqueue(conn, () => this.deliver(conn, topic, n));
   }
@@ -268,6 +269,9 @@ export class RealtimeHub implements OnModuleDestroy {
       case "files":
         // 지운 행은 다시 읽을 수 없으므로 "바뀜"만 알린다(화면은 목록을 다시 받는다).
         if (n.op === "DELETE" || await one(`select 1 as ok from public.${n.table} where id = $1`, [row.id])) change("changed", { op: n.op, id: row.id });
+        return;
+      case "task_files":
+        if (await one("select 1 as ok from public.tasks where id = $1", [row.task_id])) change("changed", { op: n.op, id: row.task_id });
         return;
       case "task_comment_reactions":
         if (n.op === "DELETE" || await one("select 1 as ok from public.task_comments where id = $1", [row.comment_id])) change("changed", { op: n.op });

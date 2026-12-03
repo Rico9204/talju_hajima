@@ -114,7 +114,8 @@ export class RestDataRepository implements DataRepository {
   listTasks(projectId: string) { return this.api.request<Task[]>(`/projects/${encodeURIComponent(projectId)}/tasks`); }
   createTask(projectId: string, input: NewTaskInput) { return this.api.request<Task>(`/projects/${encodeURIComponent(projectId)}/tasks`, { method: "POST", body: JSON.stringify(input) }); }
   updateTaskStatus(taskId: number, status: TaskStatus) { return this.api.request<void>(`/tasks/${taskId}/status`, { method: "PUT", body: JSON.stringify({ status }) }); }
-  updateTaskDetails(taskId: number, patch: Partial<{ title: string; assigneeIds: string[]; priority: TaskPriority; due: string; tags: string[] }>) { return this.api.request<void>(`/tasks/${taskId}`, { method: "PATCH", body: JSON.stringify(patch) }); }
+  updateTaskDetails(taskId: number, patch: Partial<{ title: string; assigneeIds: string[]; priority: TaskPriority; due: string; tags: string[]; startDate: string }>) { return this.api.request<void>(`/tasks/${taskId}`, { method: "PATCH", body: JSON.stringify(patch) }); }
+  updateTaskFiles(taskId: number, add: number[], remove: number[]) { return this.api.request<void>(`/tasks/${taskId}/files`, { method: "PATCH", body: JSON.stringify({ add, remove }) }); }
   deleteTask(taskId: number) { return this.api.request<void>(`/tasks/${taskId}`, { method: "DELETE" }); }
   addTaskChecklistItem(taskId: number, text: string) { return this.api.request<ChecklistItem>(`/tasks/${taskId}/checklist`, { method: "POST", body: JSON.stringify({ text }) }); }
   toggleTaskChecklistItem(itemId: number, done: boolean) { return this.api.request<void>(`/checklist/${itemId}`, { method: "PUT", body: JSON.stringify({ done }) }); }

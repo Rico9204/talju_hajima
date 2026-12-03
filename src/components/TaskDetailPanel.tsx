@@ -5,7 +5,6 @@ import { memberInfo } from "./TaskBoard";
 import Avatar from "./Avatar";
 import WorkspaceFilePickerModal, { getFolderPathLabel } from "./WorkspaceFilePickerModal";
 import TaskFileEditorHost from "./TaskFileEditorHost";
-import { getLinkedFileIds, setLinkedFileIds } from "../lib/taskLinkedFiles";
 import type { WorkspaceFile } from "../api/types";
 
 const commentEmojis = ["👍", "❤️", "😂", "🎉", "👀", "✅"];
@@ -27,6 +26,7 @@ interface Props {
   onToggleChecklist: (itemId: number, done: boolean) => void;
   onAddChecklistItem: (text: string) => Promise<boolean> | void; // false면 저장 실패(입력을 되돌림)
   onDeleteChecklistItem?: (itemId: number) => void;
+  onUpdateFiles: (add: number[], remove: number[]) => void;
   onAddComment: (text: string) => Promise<boolean> | void;
   onToggleCommentReaction: (commentId: number, emoji: string) => void;
   onToggleTeamSchedule: (checked: boolean) => void;
@@ -51,27 +51,29 @@ export default function TaskDetailPanel({
   onToggleChecklist,
   onAddChecklistItem,
   onDeleteChecklistItem,
+  onUpdateFiles,
   onAddComment,
   onToggleCommentReaction,
   onToggleTeamSchedule,
   onTogglePersonalSchedule,
 }: Props) {
-  const { project, files, folders, openMemberProfile } = useProject();
-  const [filePickerOpen, setFilePickerOpen] = useState(false);
+  const { files, folders, openMemberProfile } = useProject();
+  const [filePickerBase, setFilePickerBase] = useState<number[] | null>(null); // 선택 창을 연 때의 연결 목록(null이면 닫힘)
   const [activeEditorFile, setActiveEditorFile] = useState<WorkspaceFile | null>(null);
-  const [linkedFileIds, setLinkedFileIdsState] = useState<number[]>(() => getLinkedFileIds(project.id, task.id));
-  useEffect(() => {
-    setLinkedFileIdsState(getLinkedFileIds(project.id, task.id));
-  }, [project.id, task.id]);
+  const linkedFileIds = task.linkedFileIds ?? [];
   const linkedFiles = linkedFileIds
     .map((id) => files.find((f) => f.id === id))
     .filter((f): f is NonNullable<typeof f> => Boolean(f));
   function handleConfirmFiles(nextIds: number[]) {
-    setLinkedFileIdsState(setLinkedFileIds(project.id, task.id, nextIds));
-    setFilePickerOpen(false);
+    // 이 창에서 바꾼 것만 보낸다 — 창을 연 뒤 다른 사람이 연결한 파일은 그대로 남는다.
+    const base = filePickerBase ?? [];
+    const add = nextIds.filter((id) => !base.includes(id));
+    const remove = base.filter((id) => !nextIds.includes(id));
+    if (add.length || remove.length) onUpdateFiles(add, remove);
+    setFilePickerBase(null);
   }
   function handleUnlinkFile(fileId: number) {
-    setLinkedFileIdsState(setLinkedFileIds(project.id, task.id, linkedFileIds.filter((id) => id !== fileId)));
+    onUpdateFiles([], [fileId]);
   }
   const [assigneeSearch, setAssigneeSearch] = useState("");
   useEffect(() => { setAssigneeSearch(""); }, [task.id]);
@@ -402,7 +404,7 @@ export default function TaskDetailPanel({
               {!locked && (
                 <button
                   type="button"
-                  onClick={() => setFilePickerOpen(true)}
+                  onClick={() => setFilePickerBase(linkedFileIds)}
                   className="text-xs font-700 px-2.5 py-1 transition-all hover:brightness-95 cursor-pointer"
                   style={{
                     background: "rgba(59, 105, 184, 0.14)",
@@ -675,13 +677,13 @@ export default function TaskDetailPanel({
           </div>
         )}
       </div>
-      {filePickerOpen && (
+      {filePickerBase && (
         <WorkspaceFilePickerModal
           folders={folders}
           files={files}
-          initialSelectedIds={linkedFileIds}
+          initialSelectedIds={filePickerBase}
           onConfirm={handleConfirmFiles}
-          onClose={() => setFilePickerOpen(false)}
+          onClose={() => setFilePickerBase(null)}
         />
       )}
       <TaskFileEditorHost
