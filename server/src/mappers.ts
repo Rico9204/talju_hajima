@@ -10,7 +10,6 @@ export function mapProject(row: Row) {
     org: row.org,
     period: row.period,
     status: row.status,
-    startDate: row.start_date ?? undefined,
     endDate: row.end_date ?? undefined,
     approvalStatus: row.approval_status ?? "approved",
     completedAt: row.completed_at ?? undefined,
@@ -70,6 +69,7 @@ export function mapFolder(row: Row) {
 export function mapComment(row: Row) {
   return {
     id: row.id, memberId: row.member_id ?? null, versionId: row.version_id ?? null,
+    lineStart: row.line_start ?? null, lineEnd: row.line_end ?? null, resolved: !!row.resolved,
     reactions: (row.file_comment_reactions ?? []).map((r: Row) => ({ commentId: row.id, memberId: r.member_id, emoji: r.emoji })),
     author: row.author, avatar: row.avatar, date: row.date, text: row.text,
   };
@@ -110,6 +110,8 @@ export function mapTask(row: Row) {
     createdAt: row.created_at ?? null, id: row.id, title: row.title, assignee: row.assignee, avatar: row.avatar,
     priority: row.priority, due: row.due, tags: row.tags ?? [], status: row.status, color: row.color,
     assigneeIds: (row.task_assignees ?? []).map((a: Row) => a.member_id),
+    helperIds: (row.task_helpers ?? []) as string[],
+    fileIds: ((row.task_files ?? []) as unknown[]).map(Number),
     checklist: (row.task_checklist_items ?? []).map(mapChecklistItem),
     comments: (row.task_comments ?? []).map(mapTaskComment),
     teamScheduleEventId: row.team_schedule_event_id, personalScheduleEventId: row.personal_schedule_event_id,

@@ -6,6 +6,7 @@ import PentagonChart from "./PentagonChart";
 import { useConfirm } from "./ConfirmDialog";
 import EvaluationInfoButton from "./EvaluationInfoButton";
 import CcaBadge from "./CcaBadge";
+import KudosBoard from "./KudosBoard";
 import WindowPanel from "./WindowPanel";
 import { EVALUATION_CRITERIA } from "../lib/evaluationGuide";
 
@@ -199,6 +200,7 @@ function EvaluationSelector() {
       id={"evaluation-panel-" + value} aria-labelledby={prototype ? "evaluation-tab-" + value : undefined}>
       <EvaluationPanel phase={value} prototype={prototype} active={phase === value} method={methodPreview ? method : undefined} methodPreview={methodPreview} onBusyChange={setSubmitting} />
     </div>)}
+    <KudosBoard />
   </div>;
 }
 function EvaluationPanel({ phase, prototype, active, method, methodPreview, onBusyChange }: {

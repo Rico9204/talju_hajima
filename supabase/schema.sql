@@ -6079,3 +6079,253 @@ begin
 end $$;
 revoke all on function public.assert_project_github_writable(text) from public, anon;
 grant execute on function public.assert_project_github_writable(text) to authenticated;
+
+-- ===== 칭찬 카드: 팀원에게 고마웠던 점을 짧게 남긴다(동료 평가 화면) =====
+-- 같은 프로젝트 팀원끼리만, 자기 자신에게는 못 보낸다. 비속어는 서버(server/src/profanity.ts)가 막는다.
+-- 받은 사람은 카드를 숨길 수 있다(숨긴 카드는 받은 사람·보낸 사람만 본다). 지우기는 보낸 사람과 팀장·부팀장.
+-- 쓰기는 send_kudos()·set_kudos_hidden()으로만(직접 insert·update 불가).
+create table if not exists public.project_kudos (
+  id bigint generated always as identity primary key,
+  project_id text not null references public.projects(id) on delete cascade,
+  from_member_id uuid references public.members(id) on delete set null,
+  to_member_id uuid not null references public.members(id) on delete cascade,
+  task_id bigint references public.tasks(id) on delete set null,
+  text text not null check (char_length(btrim(text)) between 1 and 300),
+  hidden boolean not null default false,
+  created_at timestamptz not null default now(),
+  check (from_member_id is distinct from to_member_id)
+);
+create index if not exists project_kudos_project_idx on public.project_kudos (project_id, created_at desc);
+create index if not exists project_kudos_from_idx on public.project_kudos (from_member_id, created_at);
+
+alter table public.project_kudos enable row level security;
+revoke all on table public.project_kudos from anon, authenticated;
+grant select, delete on table public.project_kudos to authenticated;
+
+drop policy if exists project_kudos_select on public.project_kudos;
+create policy project_kudos_select on public.project_kudos for select to authenticated using (
+  public.is_project_member(project_id)
+  and (not hidden or exists (
+    select 1 from public.members m
+    where m.user_id = auth.uid() and m.id in (project_kudos.to_member_id, project_kudos.from_member_id)))
+);
+
+drop policy if exists project_kudos_delete on public.project_kudos;
+create policy project_kudos_delete on public.project_kudos for delete to authenticated using (
+  public.is_project_manager(project_id)
+  or exists (select 1 from public.members m where m.id = project_kudos.from_member_id and m.user_id = auth.uid())
+);
+
+create or replace function public.send_kudos(p_project_id text, p_to_member_id uuid, p_text text, p_task_id bigint default null)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare
+  v_from uuid;
+  v_text text := btrim(coalesce(p_text, ''));
+  v_id bigint;
+begin
+  if auth.uid() is null then raise exception '로그인이 필요합니다.'; end if;
+  select id into v_from from public.members where project_id = p_project_id and user_id = auth.uid();
+  if v_from is null then raise exception '이 프로젝트의 팀원만 칭찬 카드를 보낼 수 있습니다.'; end if;
+  if not exists (select 1 from public.projects where id = p_project_id and approval_status = 'approved') then
+    raise exception '승인된 프로젝트에서만 칭찬 카드를 보낼 수 있습니다.';
+  end if;
+  if not exists (select 1 from public.members where id = p_to_member_id and project_id = p_project_id and user_id is not null) then
+    raise exception '칭찬 카드를 받을 팀원을 찾을 수 없습니다.';
+  end if;
+  if p_to_member_id = v_from then raise exception '자기 자신에게는 칭찬 카드를 보낼 수 없습니다.'; end if;
+  if char_length(v_text) = 0 then raise exception '칭찬 내용을 입력해주세요.'; end if;
+  if char_length(v_text) > 300 then raise exception '칭찬 카드는 300자까지 쓸 수 있습니다.'; end if;
+  if p_task_id is not null and not exists (select 1 from public.tasks where id = p_task_id and project_id = p_project_id) then
+    raise exception '연결할 과제를 찾을 수 없습니다.';
+  end if;
+  -- 도배 방지: 한 사람이 한 프로젝트에서 하루(한국 시간) 20장까지.
+  if (select count(*) from public.project_kudos
+      where from_member_id = v_from
+        and created_at >= ((now() at time zone 'Asia/Seoul')::date::timestamp at time zone 'Asia/Seoul')) >= 20 then
+    raise exception '칭찬 카드는 하루에 20장까지 보낼 수 있습니다.';
+  end if;
+  insert into public.project_kudos(project_id, from_member_id, to_member_id, task_id, text)
+  values (p_project_id, v_from, p_to_member_id, p_task_id, v_text)
+  returning id into v_id;
+  return v_id;
+end $$;
+revoke all on function public.send_kudos(text, uuid, text, bigint) from public, anon;
+grant execute on function public.send_kudos(text, uuid, text, bigint) to authenticated;
+
+-- 받은 사람만 숨기기·다시 보이기.
+create or replace function public.set_kudos_hidden(p_kudos_id bigint, p_hidden boolean)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception '로그인이 필요합니다.'; end if;
+  update public.project_kudos k set hidden = coalesce(p_hidden, false)
+  where k.id = p_kudos_id
+    and exists (select 1 from public.members m where m.id = k.to_member_id and m.user_id = auth.uid());
+  if not found then raise exception '내가 받은 칭찬 카드만 숨길 수 있습니다.'; end if;
+end $$;
+revoke all on function public.set_kudos_hidden(bigint, boolean) from public, anon;
+grant execute on function public.set_kudos_hidden(bigint, boolean) to authenticated;
+
+-- ===== 과제 도우미와 연결 파일 =====
+-- 도우미: 주 담당은 아니지만 그 과제를 돕는 팀원. 담당자 권한(상태·세부 업무 수정)은 받지 않고, 누가 도왔는지만 남긴다.
+--   추가: 팀장·부팀장·과제 담당자가 아무 팀원이나, 또는 팀원 본인이 "내가 도울게요"로. 담당자는 도우미가 될 수 없다.
+--   빼기: 팀장·부팀장·과제 담당자·도우미 본인.
+-- 연결 파일: 과제의 결과물을 워크스페이스 파일과 잇는다(같은 프로젝트 파일만). 팀장·부팀장·담당자·도우미가 연결하고 끊는다.
+--   파일 버전마다 올린 사람이 남으므로(file_versions.uploaded_by_user_id) 화면이 담당·도움 버전을 구분해 보여 준다.
+-- 종료된 프로젝트에서는 바꿀 수 없다. 쓰기는 아래 함수로만(직접 insert·delete 불가).
+create table if not exists public.task_helpers (
+  task_id bigint not null references public.tasks(id) on delete cascade,
+  member_id uuid not null references public.members(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (task_id, member_id)
+);
+create table if not exists public.task_files (
+  task_id bigint not null references public.tasks(id) on delete cascade,
+  file_id bigint not null references public.files(id) on delete cascade,
+  linked_by_member_id uuid references public.members(id) on delete set null,
+  created_at timestamptz not null default now(),
+  primary key (task_id, file_id)
+);
+create index if not exists task_files_file_idx on public.task_files (file_id);
+
+alter table public.task_helpers enable row level security;
+alter table public.task_files enable row level security;
+revoke all on table public.task_helpers from anon, authenticated;
+revoke all on table public.task_files from anon, authenticated;
+grant select on table public.task_helpers to authenticated;
+grant select on table public.task_files to authenticated;
+drop policy if exists task_helpers_select on public.task_helpers;
+create policy task_helpers_select on public.task_helpers for select to authenticated using (public.is_task_project_member(task_id));
+drop policy if exists task_files_select on public.task_files;
+create policy task_files_select on public.task_files for select to authenticated using (public.is_task_project_member(task_id));
+
+create or replace function public.is_task_helper(p_task_id bigint)
+returns boolean language sql security definer stable set search_path = public as $$
+  select exists (
+    select 1 from public.task_helpers h join public.members m on m.id = h.member_id
+    where h.task_id = p_task_id and m.user_id = auth.uid()
+  );
+$$;
+revoke all on function public.is_task_helper(bigint) from public, anon;
+grant execute on function public.is_task_helper(bigint) to authenticated;
+
+-- 과제가 있는 프로젝트(진행 중인지까지 확인). 내부용.
+create or replace function public.task_project_for_change(p_task_id bigint)
+returns text language plpgsql security definer stable set search_path = public as $$
+declare v_project text; v_status text;
+begin
+  if auth.uid() is null then raise exception '로그인이 필요합니다.'; end if;
+  select t.project_id, p.status into v_project, v_status
+  from public.tasks t join public.projects p on p.id = t.project_id where t.id = p_task_id;
+  if v_project is null or not public.is_project_member(v_project) then raise exception '과제를 찾을 수 없습니다.'; end if;
+  if v_status = 'done' then raise exception '종료된 프로젝트의 과제는 바꿀 수 없습니다.'; end if;
+  return v_project;
+end $$;
+revoke all on function public.task_project_for_change(bigint) from public, anon, authenticated;
+
+create or replace function public.set_task_helper(p_task_id bigint, p_member_id uuid, p_active boolean)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_project text := public.task_project_for_change(p_task_id);
+  v_self boolean := exists (select 1 from public.members where id = p_member_id and user_id = auth.uid());
+  v_can_manage boolean := public.is_project_manager(v_project) or public.is_task_assignee(p_task_id);
+begin
+  if p_active then
+    if not v_self and not v_can_manage then raise exception '도우미는 팀장·부팀장이나 과제 담당자가 정하거나, 본인이 직접 신청할 수 있습니다.'; end if;
+    if not exists (select 1 from public.members where id = p_member_id and project_id = v_project and user_id is not null) then
+      raise exception '도우미로 넣을 팀원을 찾을 수 없습니다.';
+    end if;
+    if exists (select 1 from public.task_assignees where task_id = p_task_id and member_id = p_member_id) then
+      raise exception '이미 이 과제의 담당자입니다.';
+    end if;
+    if (select count(*) from public.task_helpers where task_id = p_task_id) >= 20 then raise exception '도우미는 20명까지 넣을 수 있습니다.'; end if;
+    insert into public.task_helpers(task_id, member_id) values (p_task_id, p_member_id) on conflict do nothing;
+  else
+    if not v_self and not v_can_manage then raise exception '도우미는 팀장·부팀장, 과제 담당자, 도우미 본인만 뺄 수 있습니다.'; end if;
+    delete from public.task_helpers where task_id = p_task_id and member_id = p_member_id;
+  end if;
+end $$;
+revoke all on function public.set_task_helper(bigint, uuid, boolean) from public, anon;
+grant execute on function public.set_task_helper(bigint, uuid, boolean) to authenticated;
+
+create or replace function public.set_task_file(p_task_id bigint, p_file_id bigint, p_active boolean)
+returns void language plpgsql security definer set search_path = public as $$
+declare
+  v_project text := public.task_project_for_change(p_task_id);
+  v_me uuid;
+begin
+  if not (public.is_project_manager(v_project) or public.is_task_assignee(p_task_id) or public.is_task_helper(p_task_id)) then
+    raise exception '파일 연결은 팀장·부팀장, 과제 담당자, 도우미만 할 수 있습니다.';
+  end if;
+  if p_active then
+    if not exists (select 1 from public.files where id = p_file_id and project_id = v_project) then raise exception '연결할 파일을 찾을 수 없습니다.'; end if;
+    if (select count(*) from public.task_files where task_id = p_task_id) >= 30 then raise exception '파일은 30개까지 연결할 수 있습니다.'; end if;
+    select id into v_me from public.members where project_id = v_project and user_id = auth.uid();
+    insert into public.task_files(task_id, file_id, linked_by_member_id) values (p_task_id, p_file_id, v_me) on conflict do nothing;
+  else
+    delete from public.task_files where task_id = p_task_id and file_id = p_file_id;
+  end if;
+end $$;
+revoke all on function public.set_task_file(bigint, bigint, boolean) from public, anon;
+grant execute on function public.set_task_file(bigint, bigint, boolean) to authenticated;
+
+-- 담당자로 바뀐 도우미는 도우미 목록에서 뺀다(같은 사람이 두 칸에 있지 않게).
+create or replace function public.drop_helper_on_assign()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  delete from public.task_helpers where task_id = new.task_id and member_id = new.member_id;
+  return new;
+end $$;
+drop trigger if exists drop_helper_on_assign_trigger on public.task_assignees;
+create trigger drop_helper_on_assign_trigger after insert on public.task_assignees
+  for each row execute function public.drop_helper_on_assign();
+
+-- ===== 워크스페이스 코드 리뷰: 파일 버전의 줄에 남기는 댓글 =====
+-- 깃허브 없이도 워크스페이스에 올린 코드 파일의 특정 버전·줄(범위)에 리뷰를 남긴다.
+-- line_start·line_end가 있으면 줄 댓글이다. 줄 댓글은 버전 댓글이어야 한다(버전이 지워져 version_id가 비면 줄 정보만 남는다).
+-- 해결됨 표시는 resolve_file_comment()로만(프로젝트 팀원, 진행 중인 프로젝트). 댓글 수정·삭제는 예전처럼 막혀 있다.
+alter table public.file_comments add column if not exists line_start integer;
+alter table public.file_comments add column if not exists line_end integer;
+alter table public.file_comments add column if not exists resolved boolean not null default false;
+do $$ begin
+  alter table public.file_comments add constraint file_comments_line_range check (
+    (line_start is null and line_end is null)
+    or (line_start is not null and line_end is not null and line_start >= 1 and line_end >= line_start and line_end - line_start <= 500));
+exception when duplicate_object or duplicate_table then null;
+end $$;
+
+create or replace function public.stamp_file_comment_author()
+returns trigger language plpgsql security definer set search_path=public as $$
+declare actor public.members%rowtype; pid text;
+begin
+  select project_id into pid from public.files where id=new.file_id;
+  perform id from public.projects where id=pid and status='active' for update;
+  if not found then raise exception '진행 중인 프로젝트에만 댓글을 작성할 수 있습니다.'; end if;
+  select * into actor from public.members where project_id=pid and user_id=auth.uid();
+  if not found then raise exception '프로젝트 참여자만 댓글을 작성할 수 있습니다.'; end if;
+  -- 버전에 남기는 댓글은 같은 파일의 버전이어야 한다.
+  if new.version_id is not null and not exists (select 1 from public.file_versions v where v.id=new.version_id and v.file_id=new.file_id) then
+    raise exception '이 파일의 버전이 아닙니다.';
+  end if;
+  -- 줄 댓글은 어느 버전의 줄인지 있어야 한다.
+  if new.line_start is not null and new.version_id is null then
+    raise exception '줄 댓글은 버전을 골라서 남겨 주세요.';
+  end if;
+  new.member_id:=actor.id; new.author:=actor.name; new.avatar:=actor.avatar; new.resolved:=false;
+  return new;
+end $$;
+
+create or replace function public.resolve_file_comment(p_comment_id bigint, p_resolved boolean)
+returns void language plpgsql security definer set search_path=public as $$
+declare pid text;
+begin
+  if auth.uid() is null then raise exception '로그인이 필요합니다.'; end if;
+  select f.project_id into pid from public.file_comments c join public.files f on f.id=c.file_id where c.id=p_comment_id;
+  if pid is null or not public.is_project_member(pid) then raise exception '댓글을 찾을 수 없습니다.'; end if;
+  if not exists (select 1 from public.projects where id=pid and status='active') then
+    raise exception '진행 중인 프로젝트에서만 바꿀 수 있습니다.';
+  end if;
+  update public.file_comments set resolved=coalesce(p_resolved, false) where id=p_comment_id;
+end $$;
+revoke all on function public.resolve_file_comment(bigint, boolean) from public, anon;
+grant execute on function public.resolve_file_comment(bigint, boolean) to authenticated;
+

@@ -143,7 +143,8 @@ interface ProjectContextValue {
   pinFileVersion: (fileId: number, versionId: number, pinned: boolean) => Promise<void>;
   downloadFileVersion: (versionId: number) => Promise<Blob>;
   setFileCommentReaction: (commentId: number, emoji: string, active: boolean) => Promise<void>;
-  addFileComment: (fileId: number, text: string, versionId?: number | null) => Promise<void>;
+  addFileComment: (fileId: number, text: string, versionId?: number | null, lines?: { start: number; end: number } | null) => Promise<void>;
+  setFileCommentResolved: (commentId: number, resolved: boolean) => Promise<void>;
   tasks: Task[];
   addTask: (input: NewTaskInput) => Promise<void>;
   moveTask: (taskId: number, status: TaskStatus) => Promise<void>;
@@ -155,6 +156,8 @@ interface ProjectContextValue {
   addTaskChecklistItem: (taskId: number, text: string, assigneeMemberId?: string | null) => Promise<void>;
   toggleTaskChecklistItem: (taskId: number, itemId: number, done: boolean) => Promise<void>;
   setTaskChecklistAssignee: (taskId: number, itemId: number, memberId: string | null) => Promise<void>;
+  setTaskHelper: (taskId: number, memberId: string, active: boolean) => Promise<void>;
+  setTaskFile: (taskId: number, fileId: number, active: boolean) => Promise<void>;
   deleteTaskChecklistItem: (taskId: number, itemId: number) => Promise<void>;
   addTaskComment: (taskId: number, text: string) => Promise<void>;
   rejectTaskReview: (taskId: number, reason: string) => Promise<void>;
@@ -1026,9 +1029,14 @@ function ProjectDataProvider({ children }: { children: ReactNode }) {
     await refreshFiles();
   }
 
-  async function addFileComment(fileId: number, text: string, versionId?: number | null) {
+  async function addFileComment(fileId: number, text: string, versionId?: number | null, lines?: { start: number; end: number } | null) {
     if (!text.trim() || !currentMember) return;
-    await dataRepository.addFileComment(fileId, currentMember.name, currentMember.avatar, text, versionId);
+    await dataRepository.addFileComment(fileId, currentMember.name, currentMember.avatar, text, versionId, lines);
+    await refreshFiles();
+  }
+
+  async function setFileCommentResolved(commentId: number, resolved: boolean) {
+    await dataRepository.setFileCommentResolved(commentId, resolved);
     await refreshFiles();
   }
 
@@ -1094,6 +1102,17 @@ function ProjectDataProvider({ children }: { children: ReactNode }) {
   async function setTaskChecklistAssignee(taskId: number, itemId: number, memberId: string | null) {
     if (!isManager && !isTaskAssignee(taskId)) return;
     await dataRepository.setTaskChecklistAssignee(itemId, memberId);
+    await refreshTasks();
+  }
+
+  // 권한(본인 신청·팀장·담당자·도우미)은 DB 함수가 확인한다. 실패하면 호출한 화면이 오류를 보여 준다.
+  async function setTaskHelper(taskId: number, memberId: string, active: boolean) {
+    await dataRepository.setTaskHelper(taskId, memberId, active);
+    await refreshTasks();
+  }
+
+  async function setTaskFile(taskId: number, fileId: number, active: boolean) {
+    await dataRepository.setTaskFile(taskId, fileId, active);
     await refreshTasks();
   }
 
@@ -1453,6 +1472,7 @@ function ProjectDataProvider({ children }: { children: ReactNode }) {
           await refreshFiles();
         },
         addFileComment,
+        setFileCommentResolved,
         tasks,
         addTask,
         moveTask,
@@ -1461,6 +1481,8 @@ function ProjectDataProvider({ children }: { children: ReactNode }) {
         addTaskChecklistItem,
         toggleTaskChecklistItem,
         setTaskChecklistAssignee,
+        setTaskHelper,
+        setTaskFile,
         deleteTaskChecklistItem,
         addTaskComment,
         rejectTaskReview,

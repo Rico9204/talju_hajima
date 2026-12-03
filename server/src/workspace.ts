@@ -52,6 +52,13 @@ const syncPresence = new Map<string, Map<string, { root: number; at: number }>>(
 class FileCommentDto {
   @IsString() @MaxLength(2000) text!: string;
   @IsOptional() @IsInt() versionId?: number | null;
+  // 코드 리뷰 줄 댓글: 둘 다 주거나 둘 다 비운다(범위·버전 확인은 DB가 한다)
+  @IsOptional() @IsInt() @Min(1) lineStart?: number | null;
+  @IsOptional() @IsInt() @Min(1) lineEnd?: number | null;
+}
+
+class ResolvedDto {
+  @IsBoolean() resolved!: boolean;
 }
 
 class ReactionDto {
@@ -172,10 +179,17 @@ export class WorkspaceController {
     return this.db.asUser(userId, async (query) => {
       const actor = await myMember(query, await projectOfFile(query, fileId));
       const [row] = await query<{ id: number }>(
-        `insert into public.file_comments(file_id, author, avatar, date, text, version_id) values ($1, $2, $3, ${TODAY_SQL}, $4, $5) returning id`,
-        [fileId, actor.name, actor.avatar, text, body.versionId ?? null]);
+        `insert into public.file_comments(file_id, author, avatar, date, text, version_id, line_start, line_end) values ($1, $2, $3, ${TODAY_SQL}, $4, $5, $6, $7) returning id`,
+        [fileId, actor.name, actor.avatar, text, body.versionId ?? null, body.lineStart ?? null, body.lineEnd ?? body.lineStart ?? null]);
       return mapComment(await selectOneJson(query, "select * from public.file_comments where id = $1", [row.id]));
     });
+  }
+
+  // 코드 리뷰 댓글 해결됨 표시(프로젝트 팀원, 진행 중인 프로젝트 — DB 함수가 확인)
+  @Put("workspace/comments/:commentId/resolved")
+  @HttpCode(204)
+  async setCommentResolved(@UserId() userId: string, @Param("commentId", ParseIntPipe) commentId: number, @Body() body: ResolvedDto) {
+    await this.db.asUser(userId, (query) => query("select public.resolve_file_comment($1, $2)", [commentId, body.resolved]));
   }
 
   @Put("workspace/comments/:commentId/reaction")

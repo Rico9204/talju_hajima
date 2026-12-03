@@ -25,6 +25,7 @@ import { PushController, PushSender, type PushSend, type VapidKeys } from "./pus
 import { RealtimeHub } from "./realtime.js";
 import { FileStore, StorageController, StorageUrls, registerFileRoutes } from "./storage.js";
 import { TasksController } from "./tasks.js";
+import { KudosController } from "./kudos.js";
 import { WorkspaceController } from "./workspace.js";
 import { GithubController, GithubService, registerGithubWebhookBody } from "./github.js";
 import type { GithubSettings } from "./config.js";
@@ -63,7 +64,7 @@ class AppModule {
     return {
       module: AppModule,
       controllers: [
-        HealthController, AuthController, AccountController, CodeRunController, ProjectsController, AdminController, ChatController, WorkspaceController, AnnouncementsController, NotificationsController, AuditController, TasksController, BoardController, MajorsController, CampusController, PushController, OnlyofficeController, GithubController,
+        HealthController, AuthController, AccountController, CodeRunController, ProjectsController, AdminController, ChatController, WorkspaceController, AnnouncementsController, NotificationsController, AuditController, TasksController, KudosController, BoardController, MajorsController, CampusController, PushController, OnlyofficeController, GithubController,
         StorageController,
       ],
       providers: [

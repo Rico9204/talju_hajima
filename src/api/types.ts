@@ -136,6 +136,9 @@ export interface FileUploadInput {
 export interface FileComment {
   memberId: string | null;
   versionId: number | null; // null = 파일 전체 댓글
+  lineStart?: number | null; // 코드 리뷰 줄 댓글(그 버전의 줄 번호, 1부터). null = 일반 댓글
+  lineEnd?: number | null;
+  resolved?: boolean; // 코드 리뷰 댓글 해결됨
   reactions: { commentId: number; memberId: string; emoji: string }[];
   id: number;
   author: string;
@@ -215,6 +218,8 @@ export interface Task {
   status: TaskStatus;
   color: string;
   assigneeIds: string[]; // member ids; names/avatars resolve via team.members
+  helperIds: string[]; // 도우미(주 담당은 아니지만 돕는 팀원) member ids. 담당자 권한은 없다
+  fileIds: number[]; // 연결된 워크스페이스 파일 id
   checklist: ChecklistItem[];
   comments: TaskComment[];
   teamScheduleEventId: number | null;
@@ -671,3 +676,5 @@ export interface GithubCheckItem { name: string; url: string | null }
 export interface GithubChecks { state: "success" | "failure" | "pending"; total: number; passed: number; failed: GithubCheckItem[]; pending: GithubCheckItem[] }
 export interface GithubDraftComment { path: string; line: number; side: "LEFT" | "RIGHT"; startLine?: number; body: string }
 export interface GithubReviewInput { event: "COMMENT" | "APPROVE" | "REQUEST_CHANGES"; body: string; commitId: string; comments: GithubDraftComment[] }
+// 칭찬 카드(동료 평가 화면). fromMemberId는 보낸 사람이 프로젝트를 떠나면 null.
+export interface Kudos { id: number; projectId: string; fromMemberId: string | null; toMemberId: string; taskId: number | null; taskTitle: string | null; text: string; hidden: boolean; createdAt: string }

@@ -9,6 +9,7 @@ import { useGithubReviewRequests } from "../lib/useGithubReviewRequests";
 import WorkspaceDeleteActions, { WorkspaceCleanupNotice } from "./WorkspaceDeleteActions";
 import FileTagEditor from "./FileTagEditor";
 import FileVersionPanel from "./FileVersionPanel";
+import FileCodeReview, { isCodeReviewable } from "./FileCodeReview";
 import FolderSync from "./FolderSync";
 import { useConfirm } from "./ConfirmDialog";
 import QuickEditModal from "./QuickEditModal";
@@ -199,7 +200,7 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
   const [bulkDeleteError, setBulkDeleteError] = useState("");
   const [syncOpen, setSyncOpen] = useState(false); // "💻 동기화" 창
   const [syncCount, setSyncCount] = useState(0);
-  const [detailTab, setDetailTab] = useState<"versions" | "comments">("versions");
+  const [detailTab, setDetailTab] = useState<"versions" | "review" | "comments">("versions");
   // 버전 "페이지" 보기에서 지금 보고 있는 버전 — 댓글 탭의 "이 버전" 기준. null이면 현재 버전.
   const [viewingVersionId, setViewingVersionId] = useState<number | null>(null);
   // 바로 수정(동시 편집): 프로젝트 단위 presence로 "누가 어떤 파일을 수정 중인지"를 공유한다.
@@ -2156,8 +2157,9 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
                   <FileTagEditor file={selFile} />
 
                   {/* Tab toggle: versions vs comments */}
+                  {/* 코드 파일이면 "코드 리뷰"(줄 댓글) 탭을 버전 이력·댓글과 나란히 둔다. */}
                   <div className="flex gap-1 mb-3 p-1 rounded-lg" style={{ background: "var(--muted)" }}>
-                    {(["versions", "comments"] as const).map((t) => (
+                    {(isCodeReviewable(selFile) ? ["versions", "review", "comments"] as const : ["versions", "comments"] as const).map((t) => (
                       <button
                         key={t}
                         onClick={() => {
@@ -2173,12 +2175,16 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
                           boxShadow: detailTab === t ? "var(--shadow-card)" : "none",
                         }}
                       >
-                        {t === "versions" ? `버전 이력 (${selFile.versions.length})` : `댓글 (${selFile.comments.length})`}
+                        {t === "versions" ? `버전 이력 (${selFile.versions.length})`
+                          : t === "review" ? `💬 코드 리뷰 (${selFile.comments.filter((c) => c.lineStart != null && !c.resolved).length})`
+                          : `댓글 (${selFile.comments.filter((c) => c.lineStart == null).length})`}
                       </button>
                     ))}
                   </div>
 
-                  {detailTab === "versions" ? (
+                  {detailTab === "review" && isCodeReviewable(selFile) ? (
+                    <FileCodeReview key={selFile.id} file={selFile} />
+                  ) : detailTab === "versions" || detailTab === "review" ? (
                     <FileVersionPanel
                       file={selFile}
                       searchQuery={searchQuery}
@@ -2192,6 +2198,7 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
                   ) : (
                     <WorkspaceComments
                       file={selFile}
+                      onOpenLineComment={isCodeReviewable(selFile) ? () => setDetailTab("review") : undefined}
                       focusedVersionId={selFile.versions.some((v) => v.id === viewingVersionId) ? viewingVersionId : selFile.versions.find((v) => v.current)?.id ?? null}
                     />
                   )}

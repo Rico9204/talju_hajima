@@ -123,7 +123,9 @@ export interface DataRepository {
   pinFileVersion(fileId: number, versionId: number, pinned: boolean): Promise<void>;
   downloadFileVersion(versionId: number): Promise<Blob>;
   setFileCommentReaction(commentId: number, memberId: string, emoji: string, active: boolean): Promise<void>;
-  addFileComment(fileId: number, actorName: string, actorAvatar: string, text: string, versionId?: number | null): Promise<FileComment>;
+  addFileComment(fileId: number, actorName: string, actorAvatar: string, text: string, versionId?: number | null, lines?: { start: number; end: number } | null): Promise<FileComment>;
+  // 코드 리뷰 줄 댓글 해결됨 표시
+  setFileCommentResolved(commentId: number, resolved: boolean): Promise<void>;
 
   listTasks(projectId: string): Promise<Task[]>;
   createTask(projectId: string, input: NewTaskInput): Promise<Task>;
@@ -137,6 +139,9 @@ export interface DataRepository {
   addTaskChecklistItem(taskId: number, text: string, assigneeMemberId: string | null): Promise<ChecklistItem>;
   toggleTaskChecklistItem(itemId: number, done: boolean): Promise<void>;
   setTaskChecklistAssignee(itemId: number, memberId: string | null): Promise<void>;
+  // 과제 도우미 넣기·빼기(본인 신청 또는 팀장·담당자 지정)와 워크스페이스 파일 연결·끊기
+  setTaskHelper(taskId: number, memberId: string, active: boolean): Promise<void>;
+  setTaskFile(taskId: number, fileId: number, active: boolean): Promise<void>;
   deleteTaskChecklistItem(itemId: number): Promise<void>;
   addTaskComment(taskId: number, actorMemberId: string, actorName: string, actorAvatar: string, text: string): Promise<TaskComment>;
   // 검토 중 → 진행 중으로 돌리고 사유를 반려 피드백 댓글로 남긴다(팀장·부팀장)
@@ -275,4 +280,9 @@ export interface DataRepository {
   getGithubFile(projectId: string, repoId: number, number: number, path: string): Promise<import("./types").GithubFileContent>;
   // 저장소 연결·PR·리뷰가 바뀌면(웹훅) 알린다.
   subscribeToGithub(projectId: string, onChange: () => void): () => void;
+  // 칭찬 카드: 숨기기는 받은 사람만, 지우기는 보낸 사람과 팀장·부팀장만(권한은 DB가 확인)
+  listKudos(projectId: string): Promise<import("./types").Kudos[]>;
+  sendKudos(projectId: string, input: { toMemberId: string; text: string; taskId?: number | null }): Promise<import("./types").Kudos>;
+  setKudosHidden(kudosId: number, hidden: boolean): Promise<void>;
+  deleteKudos(kudosId: number): Promise<void>;
 }

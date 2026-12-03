@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, Patch, Post, Put, Query as QueryParam, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Put, Query as QueryParam, UseGuards } from "@nestjs/common";
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, MaxLength, ValidateIf, ValidateNested,
 } from "class-validator";
@@ -58,6 +58,10 @@ class DoneDto {
   @IsBoolean() done!: boolean;
 }
 
+class ActiveDto {
+  @IsBoolean() active!: boolean;
+}
+
 class ReactionDto {
   @IsIn(EMOJIS) emoji!: string;
   @IsBoolean() active!: boolean;
@@ -91,10 +95,12 @@ class EventPatchDto {
   @IsOptional() @IsBoolean() hideTitle?: boolean;
 }
 
-// 과제 + 담당자 + 체크리스트 + 댓글(+반응). 읽기 권한(RLS)이 그대로 걸린다.
+// 과제 + 담당자 + 도우미 + 연결 파일 + 체크리스트 + 댓글(+반응). 읽기 권한(RLS)이 그대로 걸린다.
 const TASKS_SQL = `
   select t.*,
     coalesce((select jsonb_agg(jsonb_build_object('member_id', a.member_id)) from public.task_assignees a where a.task_id = t.id), '[]'::jsonb) as task_assignees,
+    coalesce((select jsonb_agg(h.member_id order by h.created_at) from public.task_helpers h where h.task_id = t.id), '[]'::jsonb) as task_helpers,
+    coalesce((select jsonb_agg(f.file_id order by f.created_at) from public.task_files f where f.task_id = t.id), '[]'::jsonb) as task_files,
     coalesce((select jsonb_agg(to_jsonb(c) order by c.id) from public.task_checklist_items c where c.task_id = t.id), '[]'::jsonb) as task_checklist_items,
     coalesce((select jsonb_agg(to_jsonb(cm) || jsonb_build_object('task_comment_reactions',
       coalesce((select jsonb_agg(jsonb_build_object('member_id', r.member_id, 'emoji', r.emoji))
@@ -195,6 +201,19 @@ export class TasksController {
       const eventIds = [task.team_schedule_event_id, task.personal_schedule_event_id].filter((id) => id !== null);
       if (eventIds.length) await query("delete from public.schedule_events where id = any($1::bigint[])", [eventIds]);
     });
+  }
+
+  // 도우미 넣기·빼기와 워크스페이스 파일 연결·끊기. 누가 할 수 있는지는 DB 함수(set_task_helper, set_task_file)가 정한다.
+  @Put("tasks/:taskId/helpers/:memberId")
+  @HttpCode(204)
+  async setHelper(@UserId() userId: string, @Param("taskId", ParseIntPipe) taskId: number, @Param("memberId", new ParseUUIDPipe()) memberId: string, @Body() body: ActiveDto) {
+    await this.db.asUser(userId, (query) => query("select public.set_task_helper($1, $2, $3)", [taskId, memberId, body.active]));
+  }
+
+  @Put("tasks/:taskId/files/:fileId")
+  @HttpCode(204)
+  async setFile(@UserId() userId: string, @Param("taskId", ParseIntPipe) taskId: number, @Param("fileId", ParseIntPipe) fileId: number, @Body() body: ActiveDto) {
+    await this.db.asUser(userId, (query) => query("select public.set_task_file($1, $2, $3)", [taskId, fileId, body.active]));
   }
 
   @Put("tasks/:taskId/schedule-link")

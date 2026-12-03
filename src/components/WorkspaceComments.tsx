@@ -5,7 +5,8 @@ import { useProject } from "../context/ProjectContext";
 
 const emojis = ["👍", "❤️", "😂", "🎉", "👀", "✅"];
 
-export default function WorkspaceComments({ file, focusedVersionId }: { file: WorkspaceFile; focusedVersionId: number | null }) {
+// onOpenLineComment: 코드 파일이면 줄 리뷰는 "코드 리뷰" 탭에서 보이므로 여기서는 일반 댓글만 보여 주고, 그 탭으로 가는 안내를 단다.
+export default function WorkspaceComments({ file, focusedVersionId, onOpenLineComment }: { file: WorkspaceFile; focusedVersionId: number | null; onOpenLineComment?: () => void }) {
   const { project, team, currentMember, addFileComment, setFileCommentReaction, openMemberProfile } = useProject();
   const [draft, setDraft] = useState("");
   const [picker, setPicker] = useState<number | "draft" | null>(null);
@@ -15,7 +16,9 @@ export default function WorkspaceComments({ file, focusedVersionId }: { file: Wo
   const [filter, setFilter] = useState<"all" | "version">("all");
   const [attachToVersion, setAttachToVersion] = useState(true);
   const focusedVersion = file.versions.find((v) => v.id === focusedVersionId) ?? null;
-  const shown = filter === "version" ? file.comments.filter((c) => c.versionId === focusedVersionId) : file.comments;
+  const baseComments = onOpenLineComment ? file.comments.filter((c) => c.lineStart == null) : file.comments;
+  const lineReviewCount = file.comments.filter((c) => c.lineStart != null && !c.resolved).length;
+  const shown = filter === "version" ? baseComments.filter((c) => c.versionId === focusedVersionId) : baseComments;
   const pending = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const locked = project.status === "done" || !currentMember;
@@ -28,6 +31,9 @@ export default function WorkspaceComments({ file, focusedVersionId }: { file: Wo
   }
   const buttonClass = "rounded-full border px-2.5 py-1 text-xs disabled:opacity-50 transition-colors";
   return <div className="flex flex-col gap-3">
+    {onOpenLineComment && lineReviewCount > 0 && <button type="button" onClick={onOpenLineComment} className="text-left text-xs px-3 py-2 rounded-lg font-600" style={{ background: "#f59e0b18", color: "#b45309" }}>
+      💬 코드 줄에 남긴 리뷰 {lineReviewCount}개는 코드 리뷰 탭에서 볼 수 있어요 →
+    </button>}
     {focusedVersion && <div className="flex gap-1.5" role="tablist" aria-label="댓글 보기 범위">
       {([["version", `이 버전만 (${focusedVersion.version})`], ["all", "파일 전체"]] as const).map(([value, label]) => <button key={value} role="tab" aria-selected={filter === value} onClick={() => setFilter(value)} className="text-xs font-700 px-3 py-1.5 rounded-full" style={{ background: filter === value ? "var(--primary)" : "var(--muted)", color: filter === value ? "#fff" : "var(--foreground)" }}>{label}</button>)}
     </div>}
@@ -47,7 +53,7 @@ export default function WorkspaceComments({ file, focusedVersionId }: { file: Wo
           {member?.avatarUrl ? <StillImg src={member.avatarUrl} alt={`${name} 프로필`} className="w-full h-full object-cover" /> : member?.avatar || comment.avatar || name.slice(0, 1)}
         </button>
         <div className="flex-1 min-w-0">
-          <div className="flex flex-wrap items-center gap-2 text-xs"><span className="font-700">{name}</span><time style={{ color: "var(--muted-foreground)" }}>{comment.date}</time>{comment.versionId !== null && <span className="px-1.5 py-0.5 rounded font-600" style={{ background: "var(--secondary)", color: "var(--primary-text)" }}>{file.versions.find((v) => v.id === comment.versionId)?.version ?? "이전 버전"}</span>}</div>
+          <div className="flex flex-wrap items-center gap-2 text-xs"><span className="font-700">{name}</span><time style={{ color: "var(--muted-foreground)" }}>{comment.date}</time>{comment.versionId !== null && <span className="px-1.5 py-0.5 rounded font-600" style={{ background: "var(--secondary)", color: "var(--primary-text)" }}>{file.versions.find((v) => v.id === comment.versionId)?.version ?? "이전 버전"}</span>}{comment.lineStart != null && <span className="px-1.5 py-0.5 rounded font-600" title="코드 리뷰 줄 댓글" style={{ background: comment.resolved ? "#16a34a22" : "#f59e0b22", color: comment.resolved ? "#16a34a" : "#b45309" }}>💬 {comment.lineStart}{comment.lineEnd && comment.lineEnd !== comment.lineStart ? `–${comment.lineEnd}` : ""}번 줄{comment.resolved ? " · 해결됨" : ""}</span>}</div>
           <p className="text-xs mt-1 leading-relaxed px-3 py-2 rounded-xl whitespace-pre-wrap break-words" style={{ background: "var(--muted)" }}>{comment.text}</p>
           <div className="flex flex-wrap gap-1 mt-1.5">
             {[...new Set(reactions.map((r) => r.emoji))].map((emoji) => {
