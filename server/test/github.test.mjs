@@ -135,14 +135,22 @@ before(async () => {
 });
 after(async () => { await app?.close(); await pg?.close(); });
 
-// 깃허브 연결: connect가 준 주소의 state로, 깃허브가 돌려보내는 callback을 흉내 낸다. 돌아갈 화면 주소(Location)를 돌려준다.
-async function connect(user, code, returnTo = 'http://localhost:5173/workspace?view=review') {
+// 깃허브 연결 시작: connect가 준 깃허브 주소의 state.
+async function startConnect(user, returnTo = 'http://localhost:5173/workspace?view=review') {
   const res = await call(user, 'POST', '/github/connect', { returnTo });
   assert.equal(res.status, 201, JSON.stringify(res.body));
   const authorize = new URL(res.body.url);
   assert.equal(authorize.origin + authorize.pathname, 'https://github.com/login/oauth/authorize');
   assert.equal(authorize.searchParams.get('client_id'), 'Iv1.test');
-  return callback({ code, state: authorize.searchParams.get('state') });
+  return authorize.searchParams.get('state');
+}
+// 깃허브 연결: 깃허브가 돌려보내는 callback을 흉내 내고, 화면처럼 돌아온 코드·state로 연결을 마친다(같은 사용자).
+// 돌아갈 화면 주소(Location)와 완료 응답을 돌려준다.
+async function connect(user, code, returnTo) {
+  const back = await callback({ code, state: await startConnect(user, returnTo) });
+  assert.equal(back.searchParams.get('github'), 'confirm');
+  const done = await call(user, 'POST', '/github/connect/complete', { code: back.searchParams.get('code'), state: back.searchParams.get('state') });
+  return { back, done };
 }
 async function callback(params) {
   const res = await fetch(`${origin}/api/github/callback?${new URLSearchParams(params)}`, { redirect: 'manual' });
@@ -157,10 +165,11 @@ test('상태: 로그인이 필요하고, 처음에는 연결된 계정이 없다
 });
 
 test('계정 연결: 깃허브에서 돌아오면 계정이 저장되고 원래 화면으로 돌아간다. 토큰은 암호화해서 둔다', async () => {
-  const back = await connect(s.leader, 'code-leader');
+  const { back, done } = await connect(s.leader, 'code-leader');
   assert.equal(back.origin, 'http://localhost:5173');
   assert.equal(back.searchParams.get('view'), 'review');
-  assert.equal(back.searchParams.get('github'), 'connected');
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.deepEqual(done.body, { login: 'leader-gh' });
   assert.deepEqual((await call(s.leader, 'GET', '/github/status')).body.account, { login: 'leader-gh' });
   const { rows } = await pg.query('select access_token_enc, refresh_token_enc from github_accounts where user_id = $1', [s.leader.id]);
   assert.ok(rows[0].access_token_enc.startsWith('v1:'));
@@ -169,8 +178,8 @@ test('계정 연결: 깃허브에서 돌아오면 계정이 저장되고 원래 
 
 test('계정 연결: 허용하지 않은 화면 주소·위조한 state·거절은 안전하게 처리한다', async () => {
   const evil = await connect(s.member, 'code-member', 'https://evil.example/steal');
-  assert.equal(evil.origin, new URL(APP_URL).origin); // 기본 화면으로
-  assert.equal(evil.searchParams.get('github'), 'connected');
+  assert.equal(evil.back.origin, new URL(APP_URL).origin); // 기본 화면으로
+  assert.equal(evil.done.status, 200);
   const forged = await callback({ code: 'code-leader', state: 'not-a-token' });
   assert.equal(forged.searchParams.get('github'), 'error');
   assert.equal(forged.searchParams.get('reason'), 'expired');
@@ -179,6 +188,29 @@ test('계정 연결: 허용하지 않은 화면 주소·위조한 state·거절�
   const denied = await callback({ error: 'access_denied', state });
   assert.equal(denied.searchParams.get('reason'), 'denied');
   assert.equal((await call(s.outsider, 'GET', '/github/status')).body.account, null);
+  // 연결 완료는 로그인이 필요하고, 위조한 state는 거부한다
+  assert.equal((await call(null, 'POST', '/github/connect/complete', { code: 'code-leader', state })).status, 401);
+  const badState = await call(s.outsider, 'POST', '/github/connect/complete', { code: 'code-leader', state: 'not-a-token' });
+  assert.equal(badState.status, 400);
+  assert.equal(badState.body.code, 'github_connect_expired');
+});
+
+test('계정 연결: 남이 시작한 연결 링크를 눌러도 내 깃허브 계정이 그 사람 계정에 붙지 않는다', async () => {
+  // 공격자(outsider)가 연결을 시작해 깃허브 주소를 팀원(member)에게 보낸다. 팀원이 누르면 팀원의 깃허브 코드로 돌아온다.
+  const attackerState = await startConnect(s.outsider);
+  const back = await callback({ code: 'code-member', state: attackerState });
+  // 돌아오는 것만으로는 아무것도 저장되지 않는다
+  assert.equal(back.searchParams.get('github'), 'confirm');
+  assert.equal((await call(s.outsider, 'GET', '/github/status')).body.account, null);
+  const exchanges = gh.calls.filter((c) => c.url.endsWith('/login/oauth/access_token')).length;
+  // 팀원의 화면이 연결을 마치려 해도, 시작한 사람이 다르므로 거부하고 코드를 쓰지 않는다
+  const asVictim = await call(s.member, 'POST', '/github/connect/complete', { code: back.searchParams.get('code'), state: back.searchParams.get('state') });
+  assert.equal(asVictim.status, 403);
+  assert.equal(asVictim.body.code, 'github_connect_mismatch');
+  assert.equal(gh.calls.filter((c) => c.url.endsWith('/login/oauth/access_token')).length, exchanges);
+  assert.equal((await call(s.outsider, 'GET', '/github/status')).body.account, null);
+  const { rows } = await pg.query('select count(*)::int as n from github_accounts where user_id = $1', [s.outsider.id]);
+  assert.equal(rows[0].n, 0);
 });
 
 test('계정 정보 표는 앱 계정이 직접 읽거나 쓸 수 없다', async () => {
