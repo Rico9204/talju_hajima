@@ -34,6 +34,7 @@ const schema = readFileSync(new URL('../supabase/schema.sql', import.meta.url), 
   .replace(/^alter publication .*;\r?$/gm, '');
 await db.exec(schema);
 await db.exec(readFileSync(new URL('../supabase/migrations/2612031200_project_kudos.sql', import.meta.url), 'utf8')); // 이미 적용된 스키마 위에서도 안전
+await db.exec(readFileSync(new URL('../supabase/migrations/2612041000_kudos_after_final.sql', import.meta.url), 'utf8')); // 최종 평가 뒤에만(위 파일이 되돌린 함수를 다시 바꾼다)
 
 // 0 팀장, 1 팀원, 2 다른 팀원, 3 다른 프로젝트 팀원, 4 외부인
 const ids = [0, 1, 2, 3, 4].map((n) => `00000000-0000-0000-0000-${String(n + 1).padStart(12, '0')}`);
@@ -52,6 +53,9 @@ for (const [project, i, leader] of roles) {
 const ghost = (await db.query("insert into members(project_id,name,avatar,role,major,student,color) values('p','빈자리','A','member','m','s','#000') returning id")).rows[0].id;
 const qTask = (await db.query("insert into tasks(project_id,title,assignee,avatar,priority,due,status,color) values('q','남의 과제','x','x','mid','','todo','#000') returning id")).rows[0].id;
 const pTask = (await db.query("insert into tasks(project_id,title,assignee,avatar,priority,due,status,color) values('p','우리 과제','x','x','mid','','todo','#000') returning id")).rows[0].id;
+// 최종 평가 제출 기록: 팀장(0)과 팀원(1)은 냈고, 다른 팀원(2)은 아직(아래에서 확인 후 낸다). w1은 중간 평가만.
+const submitFinal = (member, phase = 'final') => db.query('insert into peer_evaluation_submissions(project_id,evaluator_id,phase) select project_id,id,$2 from members where id=$1', [member, phase]);
+await submitFinal(memberIds.p0); await submitFinal(memberIds.p1); await submitFinal(memberIds.p2, 'midterm');
 await db.exec('set session_replication_role = origin');
 async function login(i) { await db.exec('reset role'); await db.query("select set_config('request.jwt.claim.sub',$1,false)", [ids[i]]); await db.exec('set role authenticated'); }
 const send = async (i, project, to, text = '고마워요', task = null) => {
@@ -64,6 +68,12 @@ let count = 0;
 async function check(name, fn) { try { await fn(); } catch (error) { console.log('FAIL ' + name); throw error; } console.log('PASS ' + name); count++; }
 const [L, M, M2] = [memberIds.p0, memberIds.p1, memberIds.p2];
 
+await check('최종 동료 평가를 내기 전에는 보낼 수 없다(중간 평가만으로는 안 된다)', async () => {
+  await rejects(send(2, 'p', M), /최종 동료 평가를 제출한 뒤/);
+  await db.exec('reset role'); await submitFinal(M2);
+  await login(2); await db.query('delete from project_kudos where id=$1', [await send(2, 'p', M, '먼저 고마워요')]); // 내면 보낼 수 있다(보낸 사람이 지워 원상태로)
+  assert.equal((await visible(0)).length, 0);
+});
 let k1, k2;
 await check('팀원끼리 칭찬 카드를 보내고, 같은 프로젝트 팀원만 본다', async () => {
   k1 = await send(1, 'p', M2, '  자료 정리 덕분에 살았어요  ', pTask);

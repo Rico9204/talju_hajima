@@ -6,11 +6,12 @@ import { containsProfanity } from "../lib/profanityFilter";
 import Avatar from "./Avatar";
 import { useConfirm } from "./ConfirmDialog";
 
-// 칭찬 카드: 팀원에게 고마웠던 점을 짧게 남긴다. 점수와 따로, 언제든 보낼 수 있다(프로젝트가 끝난 뒤에도).
+// 칭찬 카드: 팀원에게 고마웠던 점을 짧게 남긴다. 점수와 따로, 동료 평가 화면에서 최종 평가를 제출한 뒤에 연다(PeerEvaluation).
 // 칭찬만 쓰는 자리라 비방이 들어갈 여지를 줄이고, 비속어·비난 표현은 입력하는 동안 알려 주고 서버에서 한 번 더 막는다.
+// 보내기 전에 한 번 묻고, 보내면 받은 팀원의 프로필 위로 👍가 튀어 올랐다가 사라진다.
 // 받은 사람은 카드를 숨길 수 있고(숨긴 카드는 받은 사람·보낸 사람만 봄), 지우기는 보낸 사람과 팀장·부팀장.
-export const KUDOS_ANCHOR_ID = "kudos";
 const MAX_LENGTH = 300;
+const CHEER_MS = 1700; // 👍 애니메이션 길이(index.css의 kudos-boing과 같게)
 // 서버 server/src/kudos.ts의 KUDOS_NEGATIVE_RE와 같은 목록
 const NEGATIVE_RE = /최악|망쳤|망했|짜증|답답|무능|한심|쓰레기|민폐|무임승차|하는\s?게\s?없|아무것도\s?안\s?했|노답|빡치|꼴보기/;
 type Filter = "all" | "received" | "sent";
@@ -26,28 +27,21 @@ function textProblem(text: string): string | null {
 }
 
 export default function KudosBoard() {
-  const { project, team, tasks, currentMember, isManager } = useProject();
+  const { project, team, currentMember, isManager } = useProject();
   const [ask, confirmDialog] = useConfirm();
   const [cards, setCards] = useState<Kudos[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
   const [toId, setToId] = useState("");
-  const [taskId, setTaskId] = useState<number | null>(null);
   const [text, setText] = useState("");
   const [checkedText, setCheckedText] = useState(""); // 입력이 잠깐 멈췄을 때의 글(그때 검사한다)
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  // 평가 화면이 길어 칭찬 카드가 첫 화면 밖에 있으므로, 칭찬 카드가 보이기 전까지 오른쪽 아래에 바로가기 버튼을 띄운다.
-  const sectionRef = useRef<HTMLElement>(null);
-  const [inView, setInView] = useState(true);
-  useEffect(() => {
-    const el = sectionRef.current;
-    if (!el || typeof IntersectionObserver === "undefined") return;
-    const observer = new IntersectionObserver(([entry]) => setInView(entry.isIntersecting), { threshold: 0.05 });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+  // 방금 칭찬을 받은 팀원(프로필 위 👍 애니메이션). key가 바뀌면 연달아 보내도 애니메이션이 처음부터 다시 돈다.
+  const [cheer, setCheer] = useState<{ memberId: string; key: number } | null>(null);
+  const cheerTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(cheerTimer.current), []);
 
   useEffect(() => {
     let active = true;
@@ -65,28 +59,35 @@ export default function KudosBoard() {
   const myId = currentMember?.id;
   const receivedCount = cards?.filter((c) => c.toMemberId === myId).length ?? 0;
   const visibleCards = (cards ?? []).filter((c) => filter === "all" ? true : filter === "received" ? c.toMemberId === myId : c.fromMemberId === myId);
-  // 받는 사람 기준으로 과제를 고르기 쉽게: 그 사람이 맡은 과제를 앞에.
-  const taskOptions = useMemo(() => {
-    const mine = tasks.filter((t) => toId && t.assigneeIds.includes(toId));
-    const rest = tasks.filter((t) => !mine.includes(t));
-    return [...mine, ...rest];
-  }, [tasks, toId]);
   const liveProblem = checkedText.trim() ? textProblem(checkedText) : null;
   const toName = membersById.get(toId)?.name;
 
   async function send() {
     if (busy || !currentMember) return;
     const body = text.trim();
-    if (!toId) { setError("칭찬할 팀원을 골라 주세요."); return; }
+    const recipientId = toId;
+    const name = toName ?? "팀원";
+    if (!recipientId) { setError("칭찬할 팀원을 골라 주세요."); return; }
     if (!body) { setError("칭찬 내용을 입력해 주세요."); return; }
     const problem = textProblem(body);
     if (problem) { setError(problem); setCheckedText(text); return; }
+    const ok = await ask({
+      title: `${name}님을 칭찬하시겠습니까?`,
+      message: <>보낸 칭찬은 팀원 모두가 볼 수 있어요. 지우기 전까지 그대로 남습니다.</>,
+      confirmLabel: "칭찬하기",
+      tone: "primary",
+      icon: "👍",
+    });
+    if (!ok) return;
     setBusy(true); setError("");
     try {
-      const card = await dataRepository.sendKudos(project.id, { toMemberId: toId, text: body, taskId });
+      const card = await dataRepository.sendKudos(project.id, { toMemberId: recipientId, text: body });
       setCards((prev) => [card, ...(prev ?? [])]);
-      setNotice(`${toName ?? "팀원"}님에게 칭찬 카드를 보냈어요 💌`);
-      setText(""); setCheckedText(""); setTaskId(null); setToId("");
+      setNotice(`${name}님을 칭찬했어요 👍`);
+      setText(""); setCheckedText(""); setToId("");
+      window.clearTimeout(cheerTimer.current);
+      setCheer({ memberId: recipientId, key: Date.now() });
+      cheerTimer.current = window.setTimeout(() => setCheer(null), CHEER_MS);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -118,48 +119,50 @@ export default function KudosBoard() {
   const canSend = !busy && !!toId && !!text.trim() && !liveProblem;
 
   return (
-    <div id={KUDOS_ANCHOR_ID} className="px-4 pb-6 md:px-6 max-w-[1600px] mx-auto scroll-mt-4">
+    <div className="px-4 pb-6 md:px-6 max-w-[1600px] mx-auto">
       {confirmDialog}
-      {!inView && (
-        <button type="button" onClick={() => sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
-          className="fixed bottom-5 right-5 z-30 px-4 py-2.5 rounded-full text-sm font-700 shadow-lg" style={{ background: "#db2777", color: "#fff" }}>
-          💌 칭찬 카드{receivedCount > 0 ? ` · 받은 ${receivedCount}` : ""} ↓
-        </button>
-      )}
-      <section ref={sectionRef} className="p-4 md:p-5" style={cardStyle} aria-labelledby="kudos-title">
+      <section className="p-4 md:p-5" style={cardStyle} aria-labelledby="kudos-title">
         <div className="flex items-baseline gap-2 flex-wrap mb-1">
           <h2 id="kudos-title" className="text-lg font-700">💌 칭찬 카드</h2>
           {receivedCount > 0 && <span className="text-xs font-700 px-2 py-0.5 rounded-full" style={{ background: "#db277718", color: "#be185d" }}>내가 받은 카드 {receivedCount}장</span>}
         </div>
         <p className="text-xs mb-4" style={muted}>
           함께 일하며 고마웠던 점을 팀원에게 남겨 보세요. 점수에는 들어가지 않고, 팀원 모두가 볼 수 있어요.
-          {project.status === "done" && " 프로젝트가 끝난 뒤에도 보낼 수 있어요."}
         </p>
         <div className="grid gap-5 md:grid-cols-[minmax(0,360px)_minmax(0,1fr)]">
           {/* 보내기 */}
           <form className="grid gap-3 content-start" onSubmit={(e) => { e.preventDefault(); void send(); }} aria-label="칭찬 카드 보내기">
             <div className="grid gap-1.5">
               <span className="text-xs font-700">받는 사람</span>
-              <div role="radiogroup" aria-label="받는 사람" className="flex flex-wrap gap-1.5">
+              <div role="radiogroup" aria-label="받는 사람" className="flex flex-wrap gap-2 pt-1">
                 {peers.length === 0 && <span className="text-xs" style={muted}>칭찬할 팀원이 아직 없습니다.</span>}
-                {peers.map((m) => (
-                  <button key={m.id} type="button" role="radio" aria-checked={toId === m.id} disabled={busy}
-                    onClick={() => { setToId(m.id); setError(""); }}
-                    className="flex items-center gap-1.5 pl-1 pr-3 py-1 rounded-full text-xs font-700 disabled:opacity-50" style={chip(toId === m.id)}>
-                    <Avatar url={m.avatarUrl} initial={m.avatar} color={m.color} size={22} />
-                    {m.name}
-                  </button>
-                ))}
+                {peers.map((m) => {
+                  const selected = toId === m.id;
+                  const cheering = cheer?.memberId === m.id;
+                  return (
+                    <div key={m.id} className="relative">
+                      <button type="button" role="radio" aria-checked={selected} disabled={busy}
+                        onClick={() => { setToId(m.id); setError(""); }}
+                        className={`flex flex-col items-center gap-1 w-[76px] px-1 pt-2 pb-1.5 rounded-xl text-[11px] font-700 transition-all disabled:opacity-50 ${cheering ? "kudos-card-bump" : ""}`}
+                        style={{
+                          background: selected ? "color-mix(in srgb, var(--primary) 14%, transparent)" : "var(--muted)",
+                          boxShadow: selected ? "inset 0 0 0 2px var(--primary)" : undefined,
+                          color: "var(--foreground)",
+                        }}>
+                        <Avatar url={m.avatarUrl} initial={m.avatar} color={m.color} size={40} />
+                        <span className="max-w-full truncate">{m.name}</span>
+                      </button>
+                      {cheering && (
+                        <span key={cheer!.key} aria-hidden="true" className="pointer-events-none absolute inset-0">
+                          <span className="kudos-ring" />
+                          <span className="kudos-boing">👍</span>
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
-            <label className="grid gap-1 text-xs font-700">
-              <span>관련 과제 <span className="font-400" style={muted}>(선택)</span></span>
-              <select value={taskId ?? ""} disabled={busy} onChange={(e) => setTaskId(e.target.value ? Number(e.target.value) : null)}
-                className="px-2 py-1.5 text-sm font-400 rounded-lg" style={{ background: "var(--muted)", color: "var(--foreground)" }}>
-                <option value="">선택 안 함</option>
-                {taskOptions.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
-              </select>
-            </label>
             <label className="grid gap-1 text-xs font-700">
               칭찬 내용
               <textarea value={text} maxLength={MAX_LENGTH} rows={4} disabled={busy}
@@ -176,7 +179,7 @@ export default function KudosBoard() {
             {error && error !== liveProblem && <p role="alert" className="text-xs" style={{ color: "#ef4444" }}>{error}</p>}
             <button type="submit" disabled={!canSend} className="px-4 py-2 rounded-full text-sm font-700 disabled:opacity-50"
               style={{ background: "var(--primary)", color: "#fff" }}>
-              {busy ? "보내는 중…" : toName ? `${toName}님에게 보내기` : "칭찬 카드 보내기"}
+              {busy ? "보내는 중…" : toName ? `👍 ${toName}님 칭찬하기` : "👍 칭찬하기"}
             </button>
             {notice && <p role="status" className="text-xs px-3 py-2 rounded-lg" style={{ background: "#16a34a18", color: "#15803d" }}>✓ {notice}</p>}
           </form>

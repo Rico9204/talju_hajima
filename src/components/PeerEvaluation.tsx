@@ -1,5 +1,5 @@
 import StillImg from "./StillImg";
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useProject } from "../context/ProjectContext";
 import type { EvaluationData, EvaluationEntry, EvaluationPhase, EvaluationScoreMethod } from "../api/types";
 import PentagonChart from "./PentagonChart";
@@ -162,6 +162,14 @@ function EvaluationSelector() {
     try { localStorage.setItem(SCORE_METHOD_KEY, value); } catch { /* 저장할 수 없어도 이 화면에서는 쓴다 */ }
   }
   const [submitting, setSubmitting] = useState(false);
+  // 칭찬하기는 최종 평가를 제출한 뒤에 열린다. 방금 제출했으면 칭찬하기 화면으로 넘어간다(평가 화면은 위 탭으로 돌아갈 수 있다).
+  const [finalDone, setFinalDone] = useState(false);
+  const [view, setView] = useState<"evaluation" | "kudos">("evaluation");
+  const [justFinished, setJustFinished] = useState(false);
+  const onFinalSubmitted = useCallback((justNow: boolean) => {
+    setFinalDone(true);
+    if (justNow) { setJustFinished(true); setView("kudos"); }
+  }, []);
   useEffect(() => {
     let active = true;
     setError("");
@@ -173,7 +181,19 @@ function EvaluationSelector() {
   if (error) return <div role="alert" className="p-6">{error} <button onClick={() => setRetry((n) => n + 1)}>다시 불러오기</button></div>;
   if (prototype === null || methodPreview === null || official === null) return <p role="status" className="p-6">평가 설정을 불러오는 중…</p>;
   const phases: EvaluationPhase[] = prototype ? ["midterm", "final"] : [phase];
+  const viewTab = (value: "evaluation" | "kudos", label: string) => <button key={value} type="button" role="tab" id={"evaluation-view-" + value}
+    aria-selected={view === value} aria-controls={"evaluation-view-panel-" + value} disabled={submitting}
+    onClick={() => { setView(value); if (value === "evaluation") setJustFinished(false); }}
+    className="px-5 py-2 rounded-full text-sm font-700 disabled:opacity-50"
+    style={{ background: view === value ? "var(--primary)" : "var(--muted)", color: view === value ? "#fff" : "var(--foreground)" }}>{label}</button>;
   return <div>
+    {finalDone && <div className="px-4 pt-4 md:px-6 max-w-[1600px] mx-auto">
+      <div role="tablist" aria-label="동료 평가 화면" className="flex items-center gap-2 flex-wrap">
+        {viewTab("evaluation", "📝 동료 평가")}
+        {viewTab("kudos", "👍 칭찬하기")}
+      </div>
+    </div>}
+    <div hidden={view === "kudos"} role={finalDone ? "tabpanel" : undefined} id="evaluation-view-panel-evaluation" aria-labelledby={finalDone ? "evaluation-view-evaluation" : undefined}>
     {(prototype || methodPreview) && <div className="px-4 pt-4 md:px-6 max-w-5xl mx-auto">
       {prototype && <><div role="tablist" aria-label="평가 유형" className="flex items-center gap-2">
         <span className="px-2 py-0.5 text-[11px] font-700 rounded-full" title="기간과 프로젝트 상태에 관계없이 두 평가를 선택할 수 있습니다."
@@ -198,13 +218,29 @@ function EvaluationSelector() {
     </div>}
     {phases.map((value) => <div key={value} hidden={phase !== value} role={prototype ? "tabpanel" : undefined}
       id={"evaluation-panel-" + value} aria-labelledby={prototype ? "evaluation-tab-" + value : undefined}>
-      <EvaluationPanel phase={value} prototype={prototype} active={phase === value} method={methodPreview ? method : undefined} methodPreview={methodPreview} onBusyChange={setSubmitting} />
+      <EvaluationPanel phase={value} prototype={prototype} active={phase === value} method={methodPreview ? method : undefined} methodPreview={methodPreview} onBusyChange={setSubmitting}
+        onSubmitted={value === "final" ? onFinalSubmitted : undefined} />
     </div>)}
-    <KudosBoard />
+    {!finalDone && <div className="px-4 pb-6 md:px-6 max-w-[1600px] mx-auto">
+      <p className="text-sm px-4 py-3 rounded-xl flex items-center gap-2" style={{ background: "var(--muted)", color: "var(--muted-foreground)" }}>
+        <span aria-hidden="true">🔒</span>
+        <span>최종 평가를 제출하면 함께한 팀원에게 <b style={{ color: "var(--foreground)" }}>👍 칭찬</b>을 보낼 수 있어요.</span>
+      </p>
+    </div>}
+    </div>
+    {finalDone && view === "kudos" && <div role="tabpanel" id="evaluation-view-panel-kudos" aria-labelledby="evaluation-view-kudos" className="kudos-view-in pt-4">
+      {justFinished && <div className="px-4 md:px-6 max-w-[1600px] mx-auto mb-3">
+        <p role="status" className="text-sm px-4 py-3 rounded-xl" style={{ background: "#16a34a18", color: "#15803d" }}>
+          ✓ 최종 평가를 제출했어요. 이제 함께한 팀원에게 고마웠던 점을 칭찬으로 남겨 보세요.
+        </p>
+      </div>}
+      <KudosBoard />
+    </div>}
   </div>;
 }
-function EvaluationPanel({ phase, prototype, active, method, methodPreview, onBusyChange }: {
+function EvaluationPanel({ phase, prototype, active, method, methodPreview, onBusyChange, onSubmitted }: {
   phase: EvaluationPhase; prototype: boolean; active: boolean; method?: EvaluationScoreMethod; methodPreview: boolean; onBusyChange: (busy: boolean) => void;
+  onSubmitted?: (justNow: boolean) => void; // 이 평가를 제출했음(불러온 기록으로 알았으면 false, 방금 제출했으면 true)
 }) {
   const { project, team, currentMember, isLeader, isShortTerm, getEvaluations, submitEvaluations, completeProject } = useProject();
   const skipped = !prototype && phase === "midterm" && isShortTerm;
@@ -228,6 +264,7 @@ function EvaluationPanel({ phase, prototype, active, method, methodPreview, onBu
     // Each phase keeps its own draft; project/account changes remount the selector.
   }, [phase, refresh, active, method]);
   const submitted = saved || !!data?.submitted;
+  useEffect(() => { if (data?.submitted) onSubmitted?.(false); }, [data?.submitted, onSubmitted]);
   // 제출 직후 새 데이터를 받기 전에는 내 기록이 아직 없으므로, 그동안은 작성하던 목록을 그대로 쓴다.
   const myRecords = data?.records.filter((r) => r.evaluator_id === currentMember?.id) ?? [];
   const peers = team.members.filter((m) => submitted && myRecords.length > 0
@@ -261,6 +298,7 @@ function EvaluationPanel({ phase, prototype, active, method, methodPreview, onBu
     try {
       await submitEvaluations(phase, entries);
       setSaved(true);
+      onSubmitted?.(true);
       setRefresh((n) => n + 1);
     } catch (e) { setError(errorMessage(e)); }
     finally { setBusy(false); onBusyChange(false); }
