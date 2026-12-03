@@ -2,10 +2,10 @@ import * as Y from "yjs";
 import { Awareness, applyAwarenessUpdate, encodeAwarenessUpdate } from "y-protocols/awareness";
 import { subscribeTopic } from "../api/rest/realtimeClient";
 import { accessToken } from "../api/rest/session";
-import { applyTextEdit, fromB64, seedDoc, textHash, toB64, transformIndex, type Delta } from "./collabCore";
+import { applyTextEdit, cursorColor, fromB64, seedDoc, textHash, toB64, transformIndex, type CursorUser, type Delta } from "./collabCore";
 
-export { textHash, transformIndex };
-export type { Delta };
+export { cursorColor, textHash, transformIndex };
+export type { CursorUser, Delta };
 export type CollabMode = "main" | "pin";
 // 접속 상태에만 쓰는 모드: "office" = 오피스 편집기로 여는 중(동시 편집은 문서 서버가 하므로 방·동기화 없음, room은 0).
 export type PresenceMode = CollabMode | "office";
@@ -35,16 +35,6 @@ export function joinCollabPresence(projectId: string, me: { id: string; name: st
   });
   return { key, me, track: (next) => { mine = next; if (ready) next ? channel.send("track", { topic: `collab_presence:${projectId}`, key, meta: { memberId: me.id, name: me.name, ...next } }) : channel.send("untrack", { topic: `collab_presence:${projectId}` }); }, leave: channel.close };
 }
-
-// 커서 색: 사람마다 늘 같은 색(편집기 커서 플러그인이 #rrggbb 형식만 받는다).
-const CURSOR_COLORS = ["#ef4444", "#f97316", "#d97706", "#16a34a", "#0d9488", "#0284c7", "#4f46e5", "#9333ea", "#db2777", "#65a30d"];
-export function cursorColor(id?: string | null): string {
-  const str = String(id || "default");
-  let hash = 0;
-  for (let i = 0; i < str.length; i++) hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
-  return CURSOR_COLORS[hash % CURSOR_COLORS.length];
-}
-export interface CursorUser { name: string; color: string; }
 
 // awareness = 같은 방 사람들의 커서·선택 위치와 이름·색(저장되지 않는 휘발성 상태). 문서 업데이트와 같은 방송 채널로
 // "aw" 이벤트를 주고받는다. 들어올 때(joined)와 남이 들어올 때(sync-req) 내 상태를 다시 보내고, 나갈 때(창 닫기 포함) 지운다.
