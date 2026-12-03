@@ -134,6 +134,7 @@ export interface DataRepository {
   deleteTask(taskId: number): Promise<void>;
   addTaskChecklistItem(taskId: number, text: string): Promise<ChecklistItem>;
   toggleTaskChecklistItem(itemId: number, done: boolean): Promise<void>;
+  deleteTaskChecklistItem(itemId: number): Promise<void>;
   addTaskComment(taskId: number, actorMemberId: string, actorName: string, actorAvatar: string, text: string): Promise<TaskComment>;
   setTaskCommentReaction(commentId: number, memberId: string, emoji: string, active: boolean): Promise<void>;
   subscribeToTaskCommentReactions(projectId: string, onChange: () => void): () => void;

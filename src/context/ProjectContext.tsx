@@ -1,6 +1,7 @@
 import type { EvaluationPhase, EvaluationEntry, EvaluationData, AdminApplicationInput, JoinCode } from "../api/types";
 import { createContext, useContext, useEffect, useState, useRef, useMemo, type ReactNode } from "react";
 import { dataRepository } from "../api";
+import { setTaskStartDate } from "../lib/taskStartDates";
 import type {
   Project,
   NewProjectInput,
@@ -154,6 +155,7 @@ interface ProjectContextValue {
   deleteTask: (taskId: number) => Promise<void>;
   addTaskChecklistItem: (taskId: number, text: string) => Promise<void>;
   toggleTaskChecklistItem: (taskId: number, itemId: number, done: boolean) => Promise<void>;
+  deleteTaskChecklistItem: (taskId: number, itemId: number) => Promise<void>;
   addTaskComment: (taskId: number, text: string) => Promise<void>;
   toggleTaskCommentReaction: (commentId: number, emoji: string) => Promise<void>;
   toggleTaskTeamSchedule: (taskId: number, checked: boolean) => Promise<void>;
@@ -1040,7 +1042,20 @@ function ProjectDataProvider({ children }: { children: ReactNode }) {
 
   async function addTask(input: NewTaskInput) {
     if (!projectId || !isManager) return;
-    await dataRepository.createTask(projectId, input);
+    const created = await dataRepository.createTask(projectId, {
+      title: input.title,
+      assigneeIds: input.assigneeIds,
+      status: input.status,
+    });
+    if (input.startDate) {
+      setTaskStartDate(projectId, created.id, input.startDate);
+    }
+    const detailPatch: Partial<{ due: string; tags: string[] }> = {};
+    if (input.due) detailPatch.due = input.due;
+    if (input.tags && input.tags.length > 0) detailPatch.tags = input.tags;
+    if (Object.keys(detailPatch).length > 0) {
+      await dataRepository.updateTaskDetails(created.id, detailPatch);
+    }
     await refreshTasks();
     // Creating your own task shouldn't leave a "new content" badge for yourself.
     void markSectionViewed("tasks");
@@ -1081,6 +1096,12 @@ function ProjectDataProvider({ children }: { children: ReactNode }) {
   async function toggleTaskChecklistItem(taskId: number, itemId: number, done: boolean) {
     if (!isTaskAssignee(taskId)) return;
     await dataRepository.toggleTaskChecklistItem(itemId, done);
+    await refreshTasks();
+  }
+
+  async function deleteTaskChecklistItem(taskId: number, itemId: number) {
+    if (!isTaskAssignee(taskId)) return;
+    await dataRepository.deleteTaskChecklistItem(itemId);
     await refreshTasks();
   }
 
@@ -1435,6 +1456,7 @@ function ProjectDataProvider({ children }: { children: ReactNode }) {
         deleteTask,
         addTaskChecklistItem,
         toggleTaskChecklistItem,
+        deleteTaskChecklistItem,
         addTaskComment,
         toggleTaskCommentReaction,
         toggleTaskTeamSchedule,

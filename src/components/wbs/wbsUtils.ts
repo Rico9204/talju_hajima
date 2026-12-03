@@ -1,4 +1,5 @@
 import type { Member, Task, TaskStatus } from "../../api/types";
+import { getTaskStartDate } from "../../lib/taskStartDates";
 
 export type WbsViewMode = "tree" | "timeline";
 export type WbsGroupBy = "tag" | "status" | "assignee";
@@ -156,9 +157,13 @@ export function computeTaskProgress(task: Task): number {
   }
 }
 
-export function resolveTaskDates(task: Task): { startDate: string | null; dueDate: string | null; durationDays: number | null } {
+export function resolveTaskDates(
+  task: Task,
+  projectId?: string
+): { startDate: string | null; dueDate: string | null; durationDays: number | null } {
   const dueDate = extractIsoDate(task.due);
-  const createdDate = extractIsoDate(task.createdAt);
+  const customStart = projectId ? getTaskStartDate(projectId, task.id) : null;
+  const createdDate = customStart ?? extractIsoDate(task.createdAt);
 
   if (!dueDate && !createdDate) {
     return { startDate: null, dueDate: null, durationDays: null };
@@ -181,7 +186,7 @@ export function resolveTaskDates(task: Task): { startDate: string | null; dueDat
   };
 }
 
-function buildTaskItem(task: Task, wbsNumber: string, members: Member[]): WbsTaskItem {
+function buildTaskItem(task: Task, wbsNumber: string, members: Member[], projectId?: string): WbsTaskItem {
   const assignees: WbsAssignee[] = task.assigneeIds
     .map((id) => members.find((m) => m.id === id))
     .filter((m): m is Member => Boolean(m))
@@ -189,7 +194,7 @@ function buildTaskItem(task: Task, wbsNumber: string, members: Member[]): WbsTas
   const primaryMember = assignees[0];
   const ownerName = assignees.length > 0 ? assignees.map((a) => a.name).join(", ") : task.assignee || "미지정";
   const ownerColor = primaryMember?.color ?? "#454b6e";
-  const { startDate, dueDate, durationDays } = resolveTaskDates(task);
+  const { startDate, dueDate, durationDays } = resolveTaskDates(task, projectId);
   const daysRemaining = computeDaysRemaining(dueDate);
   const progress = computeTaskProgress(task);
   const subItems: WbsSubItem[] = task.checklist.map((item, idx) => ({
@@ -214,9 +219,17 @@ function buildTaskItem(task: Task, wbsNumber: string, members: Member[]): WbsTas
   };
 }
 
-function summarizeGroup(id: string, index: number, title: string, color: string, groupTasks: Task[], members: Member[]): WbsGroup {
+function summarizeGroup(
+  id: string,
+  index: number,
+  title: string,
+  color: string,
+  groupTasks: Task[],
+  members: Member[],
+  projectId?: string
+): WbsGroup {
   const wbsNumber = String(index + 1);
-  const items = groupTasks.map((task, i) => buildTaskItem(task, `${wbsNumber}.${i + 1}`, members));
+  const items = groupTasks.map((task, i) => buildTaskItem(task, `${wbsNumber}.${i + 1}`, members, projectId));
   const progress = items.length > 0 ? Math.round(items.reduce((sum, item) => sum + item.progress, 0) / items.length) : 0;
   const nearestDeadline = findNearestDeadline(items);
 
@@ -240,7 +253,7 @@ function summarizeGroup(id: string, index: number, title: string, color: string,
   };
 }
 
-export function buildWbsGroups(tasks: Task[], members: Member[], groupBy: WbsGroupBy): WbsGroup[] {
+export function buildWbsGroups(tasks: Task[], members: Member[], groupBy: WbsGroupBy, projectId?: string): WbsGroup[] {
   if (tasks.length === 0) return [];
 
   if (groupBy === "status") {
@@ -250,7 +263,7 @@ export function buildWbsGroups(tasks: Task[], members: Member[], groupBy: WbsGro
         list: tasks.filter((t) => t.status === meta.id),
       }))
       .filter((entry) => entry.list.length > 0)
-      .map((entry, idx) => summarizeGroup(`status-${entry.meta.id}`, idx, entry.meta.label, entry.meta.color, entry.list, members));
+      .map((entry, idx) => summarizeGroup(`status-${entry.meta.id}`, idx, entry.meta.label, entry.meta.color, entry.list, members, projectId));
   }
 
   if (groupBy === "assignee") {
@@ -265,7 +278,7 @@ export function buildWbsGroups(tasks: Task[], members: Member[], groupBy: WbsGro
     if (unassigned.length > 0) {
       groups.push({ id: "member-unassigned", title: "미지정", color: "#64748b", list: unassigned });
     }
-    return groups.map((g, idx) => summarizeGroup(g.id, idx, g.title, g.color, g.list, members));
+    return groups.map((g, idx) => summarizeGroup(g.id, idx, g.title, g.color, g.list, members, projectId));
   }
 
   // Default: group by first tag (단계/분류별)
@@ -301,7 +314,7 @@ export function buildWbsGroups(tasks: Task[], members: Member[], groupBy: WbsGro
       list: untagged,
     });
   }
-  return entries.map((e, idx) => summarizeGroup(e.id, idx, e.title, e.color, e.list, members));
+  return entries.map((e, idx) => summarizeGroup(e.id, idx, e.title, e.color, e.list, members, projectId));
 }
 
 export interface CalendarDayCell {

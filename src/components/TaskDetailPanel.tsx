@@ -3,6 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { useProject, type Task, type TaskStatus, type TaskPriority, type Member } from "../context/ProjectContext";
 import { memberInfo } from "./TaskBoard";
 import Avatar from "./Avatar";
+import WorkspaceFilePickerModal, { getFolderPathLabel } from "./WorkspaceFilePickerModal";
+import TaskFileEditorHost from "./TaskFileEditorHost";
+import { getLinkedFileIds, setLinkedFileIds } from "../lib/taskLinkedFiles";
+import type { WorkspaceFile } from "../api/types";
 
 const commentEmojis = ["👍", "❤️", "😂", "🎉", "👀", "✅"];
 
@@ -22,10 +26,12 @@ interface Props {
   onDelete: () => void;
   onToggleChecklist: (itemId: number, done: boolean) => void;
   onAddChecklistItem: (text: string) => Promise<boolean> | void; // false면 저장 실패(입력을 되돌림)
+  onDeleteChecklistItem?: (itemId: number) => void;
   onAddComment: (text: string) => Promise<boolean> | void;
   onToggleCommentReaction: (commentId: number, emoji: string) => void;
   onToggleTeamSchedule: (checked: boolean) => void;
   onTogglePersonalSchedule: (checked: boolean) => void;
+  onOpenFile?: (fileId: number, folderId: number | null) => void;
 }
 
 export default function TaskDetailPanel({
@@ -44,12 +50,29 @@ export default function TaskDetailPanel({
   onDelete,
   onToggleChecklist,
   onAddChecklistItem,
+  onDeleteChecklistItem,
   onAddComment,
   onToggleCommentReaction,
   onToggleTeamSchedule,
   onTogglePersonalSchedule,
 }: Props) {
-  const { openMemberProfile } = useProject();
+  const { project, files, folders, openMemberProfile } = useProject();
+  const [filePickerOpen, setFilePickerOpen] = useState(false);
+  const [activeEditorFile, setActiveEditorFile] = useState<WorkspaceFile | null>(null);
+  const [linkedFileIds, setLinkedFileIdsState] = useState<number[]>(() => getLinkedFileIds(project.id, task.id));
+  useEffect(() => {
+    setLinkedFileIdsState(getLinkedFileIds(project.id, task.id));
+  }, [project.id, task.id]);
+  const linkedFiles = linkedFileIds
+    .map((id) => files.find((f) => f.id === id))
+    .filter((f): f is NonNullable<typeof f> => Boolean(f));
+  function handleConfirmFiles(nextIds: number[]) {
+    setLinkedFileIdsState(setLinkedFileIds(project.id, task.id, nextIds));
+    setFilePickerOpen(false);
+  }
+  function handleUnlinkFile(fileId: number) {
+    setLinkedFileIdsState(setLinkedFileIds(project.id, task.id, linkedFileIds.filter((id) => id !== fileId)));
+  }
   const [assigneeSearch, setAssigneeSearch] = useState("");
   useEffect(() => { setAssigneeSearch(""); }, [task.id]);
   // 제목은 입력하는 동안 화면에만 두고, 칸을 벗어나거나 Enter, 0.5초 멈췄을 때 한 번 저장한다
@@ -367,6 +390,85 @@ export default function TaskDetailPanel({
 
           <div className="h-px mb-4" style={{ background: "var(--border)" }} />
 
+          {/* Linked Workspace Files */}
+          <div className="mb-5">
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-xs font-700">파일</span>
+                <span className="text-xs" style={{ color: "var(--muted-foreground)", fontFamily: "var(--font-jetbrains)" }}>
+                  ({linkedFiles.length})
+                </span>
+              </div>
+              {!locked && (
+                <button
+                  type="button"
+                  onClick={() => setFilePickerOpen(true)}
+                  className="text-xs font-700 px-2.5 py-1 transition-all hover:brightness-95 cursor-pointer"
+                  style={{
+                    background: "rgba(59, 105, 184, 0.14)",
+                    color: "#2c5499",
+                    borderRadius: "16px",
+                  }}
+                >
+                  + 파일 추가
+                </button>
+              )}
+            </div>
+            <div className="flex flex-col gap-1.5">
+              {linkedFiles.map((file) => (
+                <div
+                  key={file.id}
+                  className="flex items-center justify-between gap-2 px-2.5 py-2 border transition-colors hover:bg-[var(--muted)]"
+                  style={{
+                    borderColor: "var(--border)",
+                    borderRadius: "10px",
+                    background: "var(--card)",
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setActiveEditorFile(file)}
+                    title="이 화면에서 바로 편집기 열기"
+                    className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                  >
+                    <span
+                      className="text-[10px] font-800 px-1.5 py-0.5 rounded shrink-0 uppercase"
+                      style={{ background: "rgba(59, 105, 184, 0.14)", color: "#2c5499", fontFamily: "var(--font-jetbrains)" }}
+                    >
+                      {file.type}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-600 truncate hover:underline">{file.name}</div>
+                      <div className="text-[10px] truncate" style={{ color: "var(--muted-foreground)" }}>
+                        📁 {getFolderPathLabel(file.folderId, folders)}
+                      </div>
+                    </div>
+                    <span className="text-xs shrink-0" style={{ color: "var(--primary-text)" }}>↗</span>
+                  </button>
+                  {!locked && (
+                    <button
+                      type="button"
+                      onClick={() => handleUnlinkFile(file.id)}
+                      aria-label={`${file.name} 연결 해제`}
+                      title="연결 해제"
+                      className="text-xs px-1.5 py-1 rounded hover:bg-[var(--border)] shrink-0"
+                      style={{ color: "var(--muted-foreground)" }}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+              ))}
+              {linkedFiles.length === 0 && (
+                <div className="text-xs text-center py-2.5" style={{ background: "var(--muted)", color: "var(--muted-foreground)", borderRadius: "8px" }}>
+                  연결된 파일이 없어요.
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="h-px mb-4" style={{ background: "var(--border)" }} />
+
           {/* Checklist */}
           <div className="mb-5">
             <div className="flex items-center justify-between mb-2">
@@ -377,12 +479,26 @@ export default function TaskDetailPanel({
             </div>
             <div className="flex flex-col gap-1.5 mb-2">
               {task.checklist.map((item) => (
-                <label key={item.id} className="flex items-center gap-2 text-xs px-2.5 py-1.5" style={{ background: "var(--muted)", borderRadius: "8px" }}>
-                  <input type="checkbox" checked={item.done} disabled={locked || !isAssignee} onChange={(e) => onToggleChecklist(item.id, e.target.checked)} />
-                  <span style={{ textDecoration: item.done ? "line-through" : "none", color: item.done ? "var(--muted-foreground)" : "var(--foreground)" }}>
-                    {item.text}
-                  </span>
-                </label>
+                <div key={item.id} className="flex items-center justify-between gap-2 text-xs px-2.5 py-1.5" style={{ background: "var(--muted)", borderRadius: "8px" }}>
+                  <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
+                    <input type="checkbox" checked={item.done} disabled={locked || !isAssignee} onChange={(e) => onToggleChecklist(item.id, e.target.checked)} />
+                    <span className="truncate" style={{ textDecoration: item.done ? "line-through" : "none", color: item.done ? "var(--muted-foreground)" : "var(--foreground)" }}>
+                      {item.text}
+                    </span>
+                  </label>
+                  {!locked && isAssignee && onDeleteChecklistItem && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteChecklistItem(item.id)}
+                      aria-label={`${item.text} 삭제`}
+                      title="체크리스트 항목 삭제"
+                      className="text-xs px-1.5 py-0.5 rounded hover:bg-[var(--border)] shrink-0 cursor-pointer"
+                      style={{ color: "var(--muted-foreground)" }}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
               ))}
               {task.checklist.length === 0 && (
                 <div className="text-xs text-center py-2" style={{ color: "var(--muted-foreground)" }}>
@@ -559,6 +675,20 @@ export default function TaskDetailPanel({
           </div>
         )}
       </div>
+      {filePickerOpen && (
+        <WorkspaceFilePickerModal
+          folders={folders}
+          files={files}
+          initialSelectedIds={linkedFileIds}
+          onConfirm={handleConfirmFiles}
+          onClose={() => setFilePickerOpen(false)}
+        />
+      )}
+      <TaskFileEditorHost
+        file={activeEditorFile}
+        locked={locked}
+        onClose={() => setActiveEditorFile(null)}
+      />
     </>
   );
 }

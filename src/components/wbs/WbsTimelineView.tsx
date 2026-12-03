@@ -58,7 +58,7 @@ export default function WbsTimelineView({
   const [viewYear, setViewYear] = useState(now.getFullYear());
   const [viewMonth, setViewMonth] = useState(now.getMonth());
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-  const [expandedSubTasks, setExpandedSubTasks] = useState<Record<number, boolean>>({});
+  const [expandedSubTasks, setExpandedSubTasks] = useState<Record<string, boolean>>({});
   const calendarScrollRef = useRef<HTMLDivElement | null>(null);
 
   const days = useMemo(() => getMonthDays(viewYear, viewMonth), [viewYear, viewMonth]);
@@ -105,8 +105,9 @@ export default function WbsTimelineView({
     setCollapsedGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
   }
 
-  function toggleSubItems(taskId: number) {
-    setExpandedSubTasks((prev) => ({ ...prev, [taskId]: !prev[taskId] }));
+  function toggleSubItems(groupId: string, taskId: number) {
+    const key = `${groupId}:${taskId}`;
+    setExpandedSubTasks((prev) => ({ ...prev, [key]: !prev[key] }));
   }
 
   type FlatRow =
@@ -121,7 +122,7 @@ export default function WbsTimelineView({
       if (!collapsedGroups[group.id]) {
         for (const item of group.items) {
           out.push({ kind: "task", group, item });
-          if (expandedSubTasks[item.task.id] && item.subItems.length > 0) {
+          if (expandedSubTasks[`${group.id}:${item.task.id}`] && item.subItems.length > 0) {
             for (const sub of item.subItems) {
               out.push({ kind: "sub", group, item, sub });
             }
@@ -296,7 +297,7 @@ export default function WbsTimelineView({
               if (row.kind === "sub") {
                 return (
                   <div
-                    key={`l-sub-${row.item.task.id}-${row.sub.id}`}
+                    key={`l-sub-${row.group.id}-${row.item.task.id}-${row.sub.id}`}
                     onClick={() => onSelectTask(row.item.task.id)}
                     className="grid items-center text-[11px] cursor-pointer transition-colors hover:bg-[var(--muted)]"
                     style={{
@@ -326,10 +327,10 @@ export default function WbsTimelineView({
 
               const { item } = row;
               const hasSub = item.subItems.length > 0;
-              const subOpen = !!expandedSubTasks[item.task.id];
+              const subOpen = !!expandedSubTasks[`${row.group.id}:${item.task.id}`];
               return (
                 <div
-                  key={`l-task-${item.task.id}`}
+                  key={`l-task-${row.group.id}-${item.task.id}`}
                   onClick={() => onSelectTask(item.task.id)}
                   className="grid items-center text-xs cursor-pointer transition-colors hover:bg-[var(--muted)]"
                   style={{
@@ -350,7 +351,7 @@ export default function WbsTimelineView({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          toggleSubItems(item.task.id);
+                          toggleSubItems(row.group.id, item.task.id);
                         }}
                         title="하위 체크리스트 펼치기/접기"
                         className="text-[10px] w-4 h-4 rounded flex items-center justify-center shrink-0 hover:bg-[var(--border)]"
@@ -447,8 +448,8 @@ export default function WbsTimelineView({
                 row.kind === "group"
                   ? `r-group-${row.group.id}`
                   : row.kind === "task"
-                    ? `r-task-${row.item.task.id}`
-                    : `r-sub-${row.item.task.id}-${row.sub.id}`;
+                    ? `r-task-${row.group.id}-${row.item.task.id}`
+                    : `r-sub-${row.group.id}-${row.item.task.id}-${row.sub.id}`;
 
               const bar =
                 row.kind === "group"

@@ -191,6 +191,12 @@ export class TasksController {
     await this.db.asUser(userId, (query) => query("update public.task_checklist_items set done = $2 where id = $1", [itemId, body.done]));
   }
 
+  @Delete("checklist/:itemId")
+  @HttpCode(204)
+  async deleteChecklistItem(@UserId() userId: string, @Param("itemId", ParseIntPipe) itemId: number) {
+    await this.db.asUser(userId, (query) => query("delete from public.task_checklist_items where id = $1", [itemId]));
+  }
+
   @Post("tasks/:taskId/comments")
   addComment(@UserId() userId: string, @Param("taskId", ParseIntPipe) taskId: number, @Body() body: TextDto) {
     const text = body.text.trim();

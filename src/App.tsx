@@ -152,15 +152,23 @@ function ScheduleRoute() {
 }
 
 function TaskBoardRoute() {
+  const navigate = useNavigate();
   const { taskId } = useParams();
-  return <TaskBoard focusTaskId={taskId ? Number(taskId) : undefined} />;
+  return (
+    <TaskBoard
+      focusTaskId={taskId ? Number(taskId) : undefined}
+      onOpenFile={(fileId, folderId) => navigate(`/workspace/${folderId ?? "none"}/${fileId}?edit=1`)}
+    />
+  );
 }
 
 function WorkspaceRoute() {
   const { folderId, fileId } = useParams();
+  const [searchParams] = useSearchParams();
+  const openEditor = searchParams.get("edit") === "1";
   const focusFile: WorkspaceFocus | null =
     fileId !== undefined
-      ? { fileId: Number(fileId), folderId: folderId && folderId !== "none" ? Number(folderId) : null }
+      ? { fileId: Number(fileId), folderId: folderId && folderId !== "none" ? Number(folderId) : null, openEditor }
       : null;
   return <Workspace focusFile={focusFile} />;
 }

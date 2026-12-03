@@ -222,6 +222,9 @@ export interface NewTaskInput {
   title: string;
   assigneeIds: string[];
   status: TaskStatus;
+  due?: string;
+  startDate?: string;
+  tags?: string[];
 }
 
 export type ScheduleEventType = "deadline" | "meeting" | "presentation" | "other";

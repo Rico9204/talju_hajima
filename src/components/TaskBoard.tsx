@@ -5,6 +5,8 @@ import ConfirmDialog from "./ConfirmDialog";
 import Avatar from "./Avatar";
 import WindowPanel from "./WindowPanel";
 import WbsSection from "./wbs/WbsSection";
+import NewTaskModal from "./NewTaskModal";
+import { useLongPressStatusDrag } from "../lib/useLongPressDrag";
 
 export function memberInfo(members: Member[], id: string): { name: string; avatar: string; avatarUrl: string | null; color: string } {
   const m = members.find((m) => m.id === id);
@@ -47,35 +49,48 @@ function shortDue(due: string): string {
   return parts.length === 3 ? `${parts[1]}/${parts[2]}` : due;
 }
 
-export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}) {
+export default function TaskBoard({
+  focusTaskId,
+  onOpenFile,
+}: {
+  focusTaskId?: number;
+  onOpenFile?: (fileId: number, folderId: number | null) => void;
+} = {}) {
   const {
     project, team, isManager, currentMember,
     tasks, addTask, updateTaskDetails, moveTask, deleteTask,
-    toggleTaskChecklistItem, addTaskChecklistItem, addTaskComment, toggleTaskCommentReaction,
+    toggleTaskChecklistItem, addTaskChecklistItem, deleteTaskChecklistItem, addTaskComment, toggleTaskCommentReaction,
     toggleTaskTeamSchedule, toggleTaskPersonalSchedule, openMemberProfile, markSectionViewed,
   } = useProject();
+  const [boardOpen, setBoardOpen] = useState(false);
   const [filter, setFilter] = useState<string>("all");
   const [view, setView] = useState<"board" | "member">("board");
   const [assigneeFilterSearch, setAssigneeFilterSearch] = useState("");
-  const [quickAddAssigneeSearch, setQuickAddAssigneeSearch] = useState("");
   const [boardSearch, setBoardSearch] = useState("");
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
   const [pendingDelete, setPendingDelete] = useState<{ id: number; title: string } | null>(null); // 삭제 확인 창
-  const [addingCol, setAddingCol] = useState<TaskStatus | null>(null);
-  const [newTitle, setNewTitle] = useState("");
-  const [newAssignees, setNewAssignees] = useState<string[]>(team.members[0] ? [team.members[0].id] : []);
+  const [addModalStatus, setAddModalStatus] = useState<TaskStatus | null>(null);
 
   const locked = project.status === "done";
+  const canDragMove = isManager && !locked;
+  const {
+    dragging: boardDragging,
+    hoverStatus: boardHoverStatus,
+    startHold: startBoardHold,
+    consumeJustDragged: consumeBoardDragged,
+  } = useLongPressStatusDrag({
+    enabled: canDragMove,
+    onDropStatus: (taskId, status) => {
+      void run(() => moveTask(taskId, status), "과제 상태를 바꾸지 못했습니다.");
+    },
+  });
 
   useEffect(() => {
     setFilter("all");
     setAssigneeFilterSearch("");
     setBoardSearch("");
     setSelectedTaskId(null);
-    setAddingCol(null);
-    setNewTitle("");
-    setNewAssignees(team.members[0] ? [team.members[0].id] : []);
-    setQuickAddAssigneeSearch("");
+    setAddModalStatus(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id]);
 
@@ -95,11 +110,6 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
   const visibleFilterOptions = assigneeFilterSearchTrimmed
     ? filterOptions.filter((o) => o.id === "all" || o.label.toLowerCase().includes(assigneeFilterSearchTrimmed))
     : filterOptions;
-  const showQuickAddSearch = team.members.length > 8;
-  const quickAddSearchTrimmed = quickAddAssigneeSearch.trim().toLowerCase();
-  const visibleQuickAddMembers = quickAddSearchTrimmed
-    ? team.members.filter((m) => m.name.toLowerCase().includes(quickAddSearchTrimmed))
-    : team.members;
   const showBoardSearch = tasks.length > 8;
   const boardSearchTrimmed = boardSearch.trim().toLowerCase();
   const filtered = tasks.filter(
@@ -109,17 +119,6 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
   );
   const laneTasks = tasks.filter((t) => !boardSearchTrimmed || t.title.toLowerCase().includes(boardSearchTrimmed));
   const selectedTask = tasks.find((t) => t.id === selectedTaskId) || null;
-
-  function startQuickAdd(col: TaskStatus) {
-    setAddingCol(col);
-    setNewTitle("");
-    setNewAssignees(team.members[0] ? [team.members[0].id] : []);
-    setQuickAddAssigneeSearch("");
-  }
-
-  function toggleNewAssignee(id: string) {
-    setNewAssignees((prev) => (prev.includes(id) ? prev.filter((n) => n !== id) : [...prev, id]));
-  }
 
   // 저장 실패를 화면에 알린다(권한이 없거나 서버가 거부해도 예전에는 아무 반응이 없었다). 성공 여부를 돌려준다.
   const [actionError, setActionError] = useState<string | null>(null);
@@ -131,18 +130,6 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
     } catch (e) {
       setActionError(e instanceof Error ? e.message : (e as { message?: string })?.message ?? fallback);
       return false;
-    }
-  }
-
-  async function submitQuickAdd(col: TaskStatus) {
-    if (locked || !newTitle.trim() || newAssignees.length === 0) return;
-    const title = newTitle.trim();
-    setAddingCol(null);
-    setNewTitle("");
-    // 실패하면 입력한 제목을 되돌려 다시 시도할 수 있게 한다.
-    if (!(await run(() => addTask({ title, assigneeIds: newAssignees, status: col }), "과제를 추가하지 못했습니다."))) {
-      setNewTitle((current) => current || title);
-      setAddingCol(col);
     }
   }
 
@@ -162,25 +149,6 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
             </p>
           </div>
           <div className="flex items-center gap-4">
-            <div role="group" aria-label="보기 방식" className="inline-flex p-0.5" style={{ background: "var(--muted)", borderRadius: "20px" }}>
-              {([["board", "보드"], ["member", "팀원별"]] as const).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  aria-pressed={view === id}
-                  onClick={() => setView(id)}
-                  className="text-xs font-600 px-3.5 py-1.5 transition-all"
-                  style={{
-                    borderRadius: "16px",
-                    background: view === id ? "var(--surface-opaque)" : "transparent",
-                    color: view === id ? "var(--foreground)" : "var(--muted-foreground)",
-                    boxShadow: view === id ? "0 1px 3px rgba(34,42,58,0.12)" : "none",
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
             {/* Mini progress */}
             <div className="flex items-center gap-2">
               <div className="h-2 w-32" style={{ background: "var(--border)", borderRadius: "4px" }}>
@@ -194,26 +162,70 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
         </div>
       </div>
 
-      {/* Search + filter pills */}
-      <div className={`flex items-center gap-2 flex-wrap ${view === "board" ? "mb-3" : "mb-4"}`}>
-        {showBoardSearch && (
-          <input
-            value={boardSearch}
-            onChange={(e) => setBoardSearch(e.target.value)}
-            placeholder="과제 제목 검색"
-            className="w-48 min-w-0 text-xs px-3 py-1.5 border outline-none"
-            style={{ borderColor: "var(--border)", borderRadius: "20px", background: "var(--card)", fontFamily: "var(--font-outfit)" }}
-          />
-        )}
-        {view === "board" && showAssigneeFilterSearch && (
-          <input
-            value={assigneeFilterSearch}
-            onChange={(e) => setAssigneeFilterSearch(e.target.value)}
-            placeholder="담당자 검색"
-            className="w-40 min-w-0 text-xs px-3 py-1.5 border outline-none"
-            style={{ borderColor: "var(--border)", borderRadius: "20px", background: "var(--card)", fontFamily: "var(--font-outfit)" }}
-          />
-        )}
+      {/* Primary View: WBS Map (with + button in top-right to open/close Kanban Board) */}
+      <WbsSection
+        projectId={project.id}
+        projectName={project.name}
+        tasks={tasks}
+        members={team.members}
+        currentMemberId={currentMember?.id ?? null}
+        cardStyle={cardStyle}
+        boardOpen={boardOpen}
+        locked={locked}
+        canManage={isManager}
+        onOpenAddTask={() => setAddModalStatus("todo")}
+        onAddTask={(input) => run(() => addTask(input), "과제를 추가하지 못했습니다.")}
+        onMoveTask={(taskId, status) => void run(() => moveTask(taskId, status), "과제 상태를 바꾸지 못했습니다.")}
+        onAddChecklistItem={(taskId, text) => run(() => addTaskChecklistItem(taskId, text), "체크리스트 항목을 추가하지 못했습니다.")}
+        onToggleChecklist={(taskId, itemId, done) => void run(() => toggleTaskChecklistItem(taskId, itemId, done), "체크리스트 상태를 바꾸지 못했습니다.")}
+        onToggleBoard={() => setBoardOpen((prev) => !prev)}
+        onSelectTask={(taskId) => setSelectedTaskId(taskId)}
+      />
+
+      {/* Expandable Kanban / Member Board (opened via + button in WBS top-right) */}
+      {boardOpen && (
+      <div className="mt-6" style={{ animation: "fadeSlideIn 0.18s ease-out" }}>
+      {/* Board / Member view toggle + Search */}
+      <div className={`flex items-center justify-between gap-3 flex-wrap ${view === "board" ? "mb-3" : "mb-4"}`}>
+        <div className="flex items-center gap-2 flex-wrap">
+          {showBoardSearch && (
+            <input
+              value={boardSearch}
+              onChange={(e) => setBoardSearch(e.target.value)}
+              placeholder="과제 제목 검색"
+              className="w-48 min-w-0 text-xs px-3 py-1.5 border outline-none"
+              style={{ borderColor: "var(--border)", borderRadius: "20px", background: "var(--card)", fontFamily: "var(--font-outfit)" }}
+            />
+          )}
+          {view === "board" && showAssigneeFilterSearch && (
+            <input
+              value={assigneeFilterSearch}
+              onChange={(e) => setAssigneeFilterSearch(e.target.value)}
+              placeholder="담당자 검색"
+              className="w-40 min-w-0 text-xs px-3 py-1.5 border outline-none"
+              style={{ borderColor: "var(--border)", borderRadius: "20px", background: "var(--card)", fontFamily: "var(--font-outfit)" }}
+            />
+          )}
+        </div>
+        <div role="group" aria-label="보기 방식" className="inline-flex p-0.5" style={{ background: "var(--muted)", borderRadius: "20px" }}>
+          {([["board", "보드"], ["member", "팀원별"]] as const).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={view === id}
+              onClick={() => setView(id)}
+              className="text-xs font-600 px-3.5 py-1.5 transition-all"
+              style={{
+                borderRadius: "16px",
+                background: view === id ? "var(--surface-opaque)" : "transparent",
+                color: view === id ? "var(--foreground)" : "var(--muted-foreground)",
+                boxShadow: view === id ? "0 1px 3px rgba(34,42,58,0.12)" : "none",
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
       {view === "board" && <div className="flex gap-2 mb-6 flex-wrap">
         {visibleFilterOptions.map((a) => (
@@ -242,8 +254,19 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
         {columns.map((col) => {
           const colTasks = filtered.filter((t) => t.status === col.id);
           const colTasksUnfiltered = tasks.filter((t) => t.status === col.id).length;
+          const isDropTarget = boardDragging !== null && boardHoverStatus === col.id && boardDragging.fromStatus !== col.id;
           return (
-            <WindowPanel key={col.id} id={`tasks-col-${col.id}`} title={`${col.label} · ${colTasks.length}`} style={cardStyle} bodyClassName="p-3">
+            <div
+              key={col.id}
+              data-drop-status={col.id}
+              className="transition-all"
+              style={{
+                borderRadius: "var(--radius)",
+                outline: isDropTarget ? `2.5px dashed ${col.color}` : "2.5px dashed transparent",
+                outlineOffset: "3px",
+              }}
+            >
+            <WindowPanel id={`tasks-col-${col.id}`} title={`${col.label} · ${colTasks.length}`} style={cardStyle} bodyClassName="p-3">
               <div className="h-[3px] mb-3" style={{ background: col.color, borderRadius: "2px", opacity: 0.85 }} />
               <div className="flex flex-col gap-3 min-h-32">
                 <div className="flex flex-col gap-3 max-h-[520px] overflow-y-auto pr-1 scrollbar-dark">
@@ -252,11 +275,17 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
                   const urgent = task.status !== "done" && dLeft !== null && dLeft <= 3;
                   const shownAssignees = task.assigneeIds.slice(0, 3);
                   const extraCount = task.assigneeIds.length - shownAssignees.length;
+                  const isBeingDragged = boardDragging?.taskId === task.id;
                   return (
                     <div
                       key={task.id}
-                      onClick={() => setSelectedTaskId(task.id)}
-                      className="p-4 group transition-all cursor-pointer"
+                      onPointerDown={(e) => startBoardHold(e, task)}
+                      onClick={() => {
+                        if (consumeBoardDragged()) return;
+                        setSelectedTaskId(task.id);
+                      }}
+                      title={canDragMove ? "꾹 눌러 드래그하면 다른 상태로 이동할 수 있어요" : undefined}
+                      className="p-4 group transition-all cursor-pointer select-none"
                       style={{
                         background: "var(--card-glass)",
                         borderRadius: "var(--radius)",
@@ -264,6 +293,8 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
                         border: urgent ? "1.5px solid #c9625b" : "1.5px solid transparent",
                         backdropFilter: "var(--panel-blur)",
                         WebkitBackdropFilter: "var(--panel-blur)",
+                        opacity: isBeingDragged ? 0.35 : 1,
+                        transform: isBeingDragged ? "scale(0.97)" : undefined,
                       }}
                     >
                       {/* Priority + tags */}
@@ -374,76 +405,20 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
                 )}
                 </div>
 
-                {/* Quick add */}
+                {/* Quick add (opens unified NewTaskModal pre-set to this column's status) */}
                 {isManager && !locked && (
-                  addingCol === col.id ? (
-                    <div className="p-3 flex flex-col gap-2" style={{ background: "var(--card-glass)", borderRadius: "var(--radius)", boxShadow: "var(--shadow-card)", backdropFilter: "var(--panel-blur)", WebkitBackdropFilter: "var(--panel-blur)" }}>
-                      <input
-                        autoFocus
-                        value={newTitle}
-                        maxLength={200}
-                        onChange={(e) => setNewTitle(e.target.value)}
-                        onKeyDown={(e) => e.key === "Enter" && !e.nativeEvent.isComposing && submitQuickAdd(col.id)}
-                        placeholder="과제 제목"
-                        className="text-xs px-2.5 py-2 border outline-none"
-                        style={{ borderColor: "var(--border)", borderRadius: "var(--radius-sm)", background: "var(--background)", fontFamily: "var(--font-outfit)" }}
-                      />
-                      {showQuickAddSearch && (
-                        <input
-                          value={quickAddAssigneeSearch}
-                          onChange={(e) => setQuickAddAssigneeSearch(e.target.value)}
-                          placeholder="담당자 검색"
-                          className="text-xs px-2.5 py-1.5 border outline-none"
-                          style={{ borderColor: "var(--border)", borderRadius: "20px", background: "var(--background)", fontFamily: "var(--font-outfit)" }}
-                        />
-                      )}
-                      <div
-                        className="flex flex-col gap-1 max-h-28 overflow-y-auto px-2.5 py-2 border"
-                        style={{ borderColor: "var(--border)", borderRadius: "var(--radius-sm)", background: "var(--background)" }}
-                      >
-                        {visibleQuickAddMembers.map((m) => (
-                          <label key={m.id} className="flex items-center gap-1.5 text-xs">
-                            <input type="checkbox" checked={newAssignees.includes(m.id)} onChange={() => toggleNewAssignee(m.id)} />
-                            {m.name}
-                          </label>
-                        ))}
-                        {visibleQuickAddMembers.length === 0 && (
-                          <div className="text-xs py-1" style={{ color: "var(--muted-foreground)" }}>검색 결과가 없어요</div>
-                        )}
-                      </div>
-                      <div className="flex gap-1.5">
-                        <button
-                          onClick={() => submitQuickAdd(col.id)}
-                          className="flex-1 text-xs font-700 py-1.5 transition-all"
-                          style={{
-                            background: newTitle.trim() && newAssignees.length > 0 ? "var(--primary)" : "var(--muted)",
-                            color: newTitle.trim() && newAssignees.length > 0 ? "#fff" : "var(--muted-foreground)",
-                            borderRadius: "20px",
-                          }}
-                        >
-                          추가
-                        </button>
-                        <button
-                          onClick={() => setAddingCol(null)}
-                          className="px-3 text-xs font-600"
-                          style={{ background: "var(--muted)", color: "var(--muted-foreground)", borderRadius: "20px" }}
-                        >
-                          취소
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      onClick={() => startQuickAdd(col.id)}
-                      className="w-full text-xs font-600 py-2 transition-all"
-                      style={{ border: `2px dashed var(--border)`, color: "var(--muted-foreground)", borderRadius: "var(--radius)" }}
-                    >
-                      + 새 과제
-                    </button>
-                  )
+                  <button
+                    type="button"
+                    onClick={() => setAddModalStatus(col.id)}
+                    className="w-full text-xs font-600 py-2 transition-all cursor-pointer"
+                    style={{ border: `2px dashed var(--border)`, color: "var(--muted-foreground)", borderRadius: "var(--radius)" }}
+                  >
+                    + 새 과제
+                  </button>
                 )}
               </div>
             </WindowPanel>
+            </div>
           );
         })}
       </div>
@@ -474,18 +449,40 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
                   </div>
                   {columns.map((c, index) => {
                     const cell = mine.filter((t) => t.status === c.id);
+                    const isMemberDropTarget =
+                      boardDragging !== null && boardHoverStatus === c.id && boardDragging.fromStatus !== c.id;
                     return (
-                      <div key={c.id} className="flex flex-col gap-2 min-w-0">
+                      <div
+                        key={c.id}
+                        data-drop-status={c.id}
+                        className="flex flex-col gap-2 min-w-0 min-h-[56px] p-1 rounded-xl transition-all"
+                        style={{
+                          outline: isMemberDropTarget ? `2px dashed ${c.color}` : "2px dashed transparent",
+                          background: isMemberDropTarget ? `${c.color}12` : "transparent",
+                        }}
+                      >
                         {cell.map((task) => {
                           const dLeft = daysUntilDue(task.due);
                           const urgent = task.status !== "done" && dLeft !== null && dLeft <= 3;
+                          const isBeingDragged = boardDragging?.taskId === task.id;
                           return (
                             <button
                               key={task.id}
                               type="button"
-                              onClick={() => setSelectedTaskId(task.id)}
-                              className="text-left p-2.5 transition-colors hover:bg-[var(--muted)]"
-                              style={{ background: "var(--card-glass)", borderRadius: "12px", border: `1.5px solid ${urgent ? "#c9625b" : "transparent"}`, boxShadow: "var(--shadow-card)" }}
+                              onPointerDown={(e) => startBoardHold(e, task)}
+                              onClick={() => {
+                                if (consumeBoardDragged()) return;
+                                setSelectedTaskId(task.id);
+                              }}
+                              title={canDragMove ? "드래그하거나 꾹 눌러 다른 상태로 이동" : undefined}
+                              className="text-left p-2.5 transition-colors hover:bg-[var(--muted)] select-none"
+                              style={{
+                                background: "var(--card-glass)",
+                                borderRadius: "12px",
+                                border: `1.5px solid ${urgent ? "#c9625b" : "transparent"}`,
+                                boxShadow: "var(--shadow-card)",
+                                opacity: isBeingDragged ? 0.35 : 1,
+                              }}
                             >
                               <span className="block text-[12.5px] font-600 leading-snug">{task.title}</span>
                               <span className="flex items-center justify-between gap-2 mt-1.5">
@@ -518,14 +515,8 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
         </p>
       </WindowPanel>
       )}
-
-      <WbsSection
-        projectName={project.name}
-        tasks={tasks}
-        members={team.members}
-        cardStyle={cardStyle}
-        onSelectTask={(taskId) => setSelectedTaskId(taskId)}
-      />
+      </div>
+      )}
 
       {selectedTask && (
         <TaskDetailPanel
@@ -539,11 +530,13 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
           canChangeStatus={isManager}
           locked={locked}
           onClose={() => setSelectedTaskId(null)}
+          onOpenFile={onOpenFile}
           onUpdateDetails={(patch) => run(() => updateTaskDetails(selectedTask.id, patch))}
           onChangeStatus={(s) => void run(() => moveTask(selectedTask.id, s), "과제 상태를 바꾸지 못했습니다.")}
           onDelete={() => setPendingDelete({ id: selectedTask.id, title: selectedTask.title })}
           onToggleChecklist={(itemId, done) => void run(() => toggleTaskChecklistItem(selectedTask.id, itemId, done))}
           onAddChecklistItem={(text) => run(() => addTaskChecklistItem(selectedTask.id, text), "체크리스트 항목을 추가하지 못했습니다.")}
+          onDeleteChecklistItem={(itemId) => void run(() => deleteTaskChecklistItem(selectedTask.id, itemId), "체크리스트 항목을 삭제하지 못했습니다.")}
           onAddComment={(text) => run(() => addTaskComment(selectedTask.id, text), "댓글을 남기지 못했습니다.")}
           onToggleCommentReaction={(commentId, emoji) => void run(() => toggleTaskCommentReaction(commentId, emoji))}
           onToggleTeamSchedule={(checked) => void run(() => toggleTaskTeamSchedule(selectedTask.id, checked))}
@@ -556,6 +549,43 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
           <button type="button" onClick={() => setActionError(null)} aria-label="닫기" className="shrink-0 font-700 opacity-80 hover:opacity-100">✕</button>
         </div>
       )}
+      {boardDragging && (
+        <div
+          className="fixed z-[95] pointer-events-none px-4 py-3 border flex items-center gap-2"
+          style={{
+            left: `${boardDragging.x + 14}px`,
+            top: `${boardDragging.y + 14}px`,
+            maxWidth: "260px",
+            background: "var(--surface-opaque)",
+            borderColor: "var(--primary)",
+            borderWidth: "2px",
+            borderRadius: "12px",
+            boxShadow: "0 16px 36px rgba(15, 18, 53, 0.28)",
+            transform: "scale(1.03) rotate(1deg)",
+          }}
+        >
+          <span className="text-xs font-700 truncate">{boardDragging.title}</span>
+          {boardHoverStatus && boardHoverStatus !== boardDragging.fromStatus && (
+            <span
+              className="text-[10px] font-800 px-2 py-0.5 rounded-full text-white shrink-0"
+              style={{ background: "var(--primary)" }}
+            >
+              → {columns.find((c) => c.id === boardHoverStatus)?.label}
+            </span>
+          )}
+        </div>
+      )}
+
+      {addModalStatus !== null && (
+        <NewTaskModal
+          members={team.members}
+          existingTags={Array.from(new Set(tasks.flatMap((t) => t.tags.map((tag) => tag.trim()).filter(Boolean))))}
+          initialStatus={addModalStatus}
+          onSubmit={(input) => run(() => addTask(input), "과제를 추가하지 못했습니다.")}
+          onClose={() => setAddModalStatus(null)}
+        />
+      )}
+
       {pendingDelete && (
         <ConfirmDialog
           title="과제를 삭제할까요?"
