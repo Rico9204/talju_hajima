@@ -18,6 +18,7 @@ import { EDITABLE_TEXT_EXTENSIONS, formatUploadTime, isEditableTextFile, version
 import { isRichDocName } from "../lib/richDoc";
 import { isSlidesName } from "../lib/slidesDoc";
 import { isHwpxName } from "../lib/hwpx";
+import { indexToColLetters, type ParsedXlsxSheet } from "../lib/xlsxPreview";
 import { formatZipSize, listZipEntries, zipEntriesText, type ZipEntry } from "../lib/zipEntries";
 
 function highlightOfficeHtml(html: string, query: string): string {
@@ -66,8 +67,10 @@ export default function FileVersionPanel({ file, searchQuery = "", onViewingVers
   // 비전공자 기본값은 "페이지"(저장 순서로 넘기며 바뀐 줄 표시), 분기를 보려면 "버전 트리", 날짜별로 보려면 "달력".
   const [viewMode, setViewMode] = useState<"page" | "tree" | "calendar">("page");
   const textCache = useRef(new Map<number, string | null>());
-  const [preview, setPreview] = useState<{ url?: string; text?: string; html?: string; entries?: ZipEntry[]; kind: string; name: string } | null>(null);
+  const [preview, setPreview] = useState<{ url?: string; text?: string; html?: string; entries?: ZipEntry[]; sheets?: ParsedXlsxSheet[]; kind: string; name: string } | null>(null);
   const [previewZoom, setPreviewZoom] = useState(1);
+  const [activeSheetIndex, setActiveSheetIndex] = useState(0);
+  const [xlsxRowLimit, setXlsxRowLimit] = useState(300);
   const [showPresentation, setShowPresentation] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const pending = useRef(false);
@@ -95,12 +98,20 @@ export default function FileVersionPanel({ file, searchQuery = "", onViewingVers
     if (preview?.url) { URL.revokeObjectURL(preview.url); urls.current.delete(preview.url); }
     setPreview(null);
     setPreviewZoom(1);
+    setActiveSheetIndex(0);
+    setXlsxRowLimit(300);
   }
 
   function openPreviewInNewWindow() {
     if (!preview) return;
     if (preview.url) {
       window.open(preview.url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if ((preview.kind === "pptx" || preview.kind === "hwpx") && preview.html) {
+      const url = URL.createObjectURL(new Blob([preview.html], { type: "text/html" }));
+      window.open(url, "_blank", "noopener,noreferrer");
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
       return;
     }
     const body = preview.kind === "office"
@@ -134,13 +145,82 @@ export default function FileVersionPanel({ file, searchQuery = "", onViewingVers
     } else if (EDITABLE_TEXT_EXTENSIONS.includes(ext ?? "")) {
       const text = await blob.slice(0, 200_000).text();
       if (mounted.current) setPreview({ text: text + (blob.size > 200_000 ? "\n… 미리보기는 앞부분만 표시합니다." : ""), kind: "text", name });
-    } else if (["docx", "xlsx", "xlsm", "pptx"].includes(ext ?? "")) {
+    } else if (ext === "pptx") {
+      try {
+        const { renderPptxDocument } = await import("../lib/pptxPreview");
+        const rendered = await renderPptxDocument(blob);
+        if (mounted.current) {
+          setPreview({
+            html: rendered.documentHtml,
+            text: rendered.slides.map((s) => s.text).filter(Boolean).join("\n\n") || v.searchText || "",
+            kind: "pptx",
+            name,
+          });
+        }
+        return;
+      } catch {
+        // Fallback to officeparser below
+      }
       let text = v.searchText ?? "";
       let html = "";
       try {
         const { parseOffice } = await import("officeparser");
-        const parserName = ext === "xlsm" ? name.replace(/\.xlsm$/i, ".xlsx") : name;
-        const officeFile = new File([blob], parserName, { type: v.mimeType });
+        const officeFile = new File([blob], name, { type: v.mimeType });
+        const document = await parseOffice(officeFile, { includeRawContent: false });
+        html = (await document.to("html")).value;
+        if (!text) text = (await document.to("text")).value;
+      } catch {
+        if (!text) {
+          const { extractWorkspaceText } = await import("../lib/extractWorkspaceText");
+          const extracted = await extractWorkspaceText(new File([blob], name, { type: v.mimeType }));
+          text = extracted.text;
+        }
+      }
+      if (mounted.current) {
+        setPreview({ html, text: text || "이 Office 파일에서 미리 볼 수 있는 텍스트를 찾지 못했습니다.", kind: html ? "office" : "text", name });
+      }
+    } else if (ext === "xlsx" || ext === "xlsm") {
+      try {
+        const { parseXlsxWorkbook } = await import("../lib/xlsxPreview");
+        const workbook = await parseXlsxWorkbook(blob);
+        if (mounted.current && workbook.sheets.length > 0) {
+          setActiveSheetIndex(0);
+          setXlsxRowLimit(300);
+          setPreview({
+            sheets: workbook.sheets,
+            text: workbook.text || v.searchText || "",
+            kind: "xlsx",
+            name,
+          });
+          return;
+        }
+      } catch {
+        // Fallback to officeparser below
+      }
+      let text = v.searchText ?? "";
+      let html = "";
+      try {
+        const { parseOffice } = await import("officeparser");
+        const officeFile = new File([blob], name, { type: v.mimeType });
+        const document = await parseOffice(officeFile, { includeRawContent: false });
+        html = (await document.to("html")).value;
+        if (!text) text = (await document.to("text")).value;
+      } catch {
+        if (!text) {
+          const { extractWorkspaceText } = await import("../lib/extractWorkspaceText");
+          const extracted = await extractWorkspaceText(new File([blob], name, { type: v.mimeType }));
+          text = extracted.text;
+        }
+      }
+      if (mounted.current) {
+        setPreview({ html, text: text || "이 Excel 파일에서 미리 볼 수 있는 텍스트를 찾지 못했습니다.", kind: html ? "office" : "text", name });
+      }
+    } else if (ext === "docx") {
+      let text = v.searchText ?? "";
+      let html = "";
+      try {
+        const { parseOffice } = await import("officeparser");
+        const officeFile = new File([blob], name, { type: v.mimeType });
         const document = await parseOffice(officeFile, { includeRawContent: false });
         html = (await document.to("html")).value;
         if (!text) text = (await document.to("text")).value;
@@ -155,6 +235,21 @@ export default function FileVersionPanel({ file, searchQuery = "", onViewingVers
         setPreview({ html, text: text || "이 Office 파일에서 미리 볼 수 있는 텍스트를 찾지 못했습니다.", kind: html ? "office" : "text", name });
       }
     } else if (ext === "hwpx") {
+      try {
+        const { renderHwpxDocument } = await import("../lib/hwpxPreview");
+        const rendered = await renderHwpxDocument(blob);
+        if (mounted.current) {
+          setPreview({
+            html: rendered.documentHtml,
+            text: rendered.text || v.searchText || "",
+            kind: "hwpx",
+            name,
+          });
+        }
+        return;
+      } catch {
+        // Fallback to plain text below
+      }
       let text = "";
       try {
         const { extractHwpxText } = await import("../lib/hwpx");
@@ -246,26 +341,26 @@ export default function FileVersionPanel({ file, searchQuery = "", onViewingVers
       onPromote={(v) => void run(async () => { await promoteFileVersion(file.id, v.id); if (mounted.current) { setBaseId(v.id); setMessage(`${v.version}을 현재 버전으로 지정했습니다.`); } })}
       onPin={(v) => void run(() => pinFileVersion(file.id, v.id, !v.pinned))} />}
     {viewMode === "tree" && <>
-    <label className="flex items-center gap-2 text-xs mb-3"><input type="checkbox" checked={onlyPinned} onChange={(e) => setOnlyPinned(e.target.checked)} />핀한 버전만 보기</label>
-    <div className="space-y-3 max-h-[560px] overflow-auto" aria-label="파일 버전 트리">
-      {tree.map(({ version: v, depth }) => <div key={v.id} className="border-l-2 pl-3 py-1" style={{ marginLeft: Math.min(depth, 6) * 12, borderColor: v.current ? "var(--primary)" : "var(--border)" }}>
-        <div className="flex flex-wrap items-center gap-2 text-xs font-700"><span>{v.version}</span>{v.current && <span style={{ color: "var(--primary-text)" }}>현재</span>}{v.pinned && <span>📌 핀</span>}</div>
-        <p className="text-xs mt-1" style={{ color: "var(--muted-foreground)" }}>{v.uploadedBy} · {formatUploadTime(v.uploadedAt, v.date)} · {v.size}</p>
-        <p className="text-xs break-all mt-1">{v.originalName ?? file.name}</p>
-        {v.parentVersionId !== null && <p className="text-xs mt-1" style={{ color: "var(--muted-foreground)" }}>↳ {file.versions.find((parent) => parent.id === v.parentVersionId)?.version ?? "이전 버전"}에서 파생</p>}
-        {v.note && <p className="text-xs mt-1 whitespace-pre-wrap break-words">{v.note}</p>}
-        {!v.storagePath && <p className="text-xs mt-2" style={{ color: "var(--muted-foreground)" }}>원본 없는 기존 기록</p>}
-        <div className="flex flex-wrap gap-1.5 mt-2">
-          {v.storagePath && <><button className={actionClass} disabled={busy} onClick={() => void run(() => openVersion(v, false))}>미리보기</button><button className={actionClass} disabled={busy} onClick={() => void run(() => openVersion(v, true))}>다운로드</button></>}
-          {!locked && <>
-            {!v.current && v.storagePath && <button className={actionClass} disabled={busy} onClick={() => void run(async () => { await promoteFileVersion(file.id, v.id); if (mounted.current) { setBaseId(v.id); setMessage(`${v.version}을 현재 버전으로 지정했습니다.`); } })}>현재 버전으로</button>}
-            <button className={actionClass} disabled={busy} onClick={() => void run(() => pinFileVersion(file.id, v.id, !v.pinned))}>{v.pinned ? "핀 해제" : "핀 고정"}</button>
-            <button className={actionClass} disabled={busy} onClick={() => { setBaseId(v.id); setMessage(`${v.version} 기준으로 업로드할 파일을 선택해 주세요.`); input.current?.click(); }}>여기서 새 버전</button>
-          </>}
-        </div>
-      </div>)}
-      {tree.length === 0 && <p className="text-xs py-4">{onlyPinned ? "핀한 버전이 없습니다." : "아직 버전이 없습니다."}</p>}
-    </div>
+      <label className="flex items-center gap-2 text-xs mb-3"><input type="checkbox" checked={onlyPinned} onChange={(e) => setOnlyPinned(e.target.checked)} />핀한 버전만 보기</label>
+      <div className="space-y-3 max-h-[560px] overflow-auto" aria-label="파일 버전 트리">
+        {tree.map(({ version: v, depth }) => <div key={v.id} className="border-l-2 pl-3 py-1" style={{ marginLeft: Math.min(depth, 6) * 12, borderColor: v.current ? "var(--primary)" : "var(--border)" }}>
+          <div className="flex flex-wrap items-center gap-2 text-xs font-700"><span>{v.version}</span>{v.current && <span style={{ color: "var(--primary-text)" }}>현재</span>}{v.pinned && <span>📌 핀</span>}</div>
+          <p className="text-xs mt-1" style={{ color: "var(--muted-foreground)" }}>{v.uploadedBy} · {formatUploadTime(v.uploadedAt, v.date)} · {v.size}</p>
+          <p className="text-xs break-all mt-1">{v.originalName ?? file.name}</p>
+          {v.parentVersionId !== null && <p className="text-xs mt-1" style={{ color: "var(--muted-foreground)" }}>↳ {file.versions.find((parent) => parent.id === v.parentVersionId)?.version ?? "이전 버전"}에서 파생</p>}
+          {v.note && <p className="text-xs mt-1 whitespace-pre-wrap break-words">{v.note}</p>}
+          {!v.storagePath && <p className="text-xs mt-2" style={{ color: "var(--muted-foreground)" }}>원본 없는 기존 기록</p>}
+          <div className="flex flex-wrap gap-1.5 mt-2">
+            {v.storagePath && <><button className={actionClass} disabled={busy} onClick={() => void run(() => openVersion(v, false))}>미리보기</button><button className={actionClass} disabled={busy} onClick={() => void run(() => openVersion(v, true))}>다운로드</button></>}
+            {!locked && <>
+              {!v.current && v.storagePath && <button className={actionClass} disabled={busy} onClick={() => void run(async () => { await promoteFileVersion(file.id, v.id); if (mounted.current) { setBaseId(v.id); setMessage(`${v.version}을 현재 버전으로 지정했습니다.`); } })}>현재 버전으로</button>}
+              <button className={actionClass} disabled={busy} onClick={() => void run(() => pinFileVersion(file.id, v.id, !v.pinned))}>{v.pinned ? "핀 해제" : "핀 고정"}</button>
+              <button className={actionClass} disabled={busy} onClick={() => { setBaseId(v.id); setMessage(`${v.version} 기준으로 업로드할 파일을 선택해 주세요.`); input.current?.click(); }}>여기서 새 버전</button>
+            </>}
+          </div>
+        </div>)}
+        {tree.length === 0 && <p className="text-xs py-4">{onlyPinned ? "핀한 버전이 없습니다." : "아직 버전이 없습니다."}</p>}
+      </div>
     </>}
     {preview && createPortal(<div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgba(15,18,53,0.48)", backdropFilter: "blur(4px)" }} onMouseDown={(event) => { if (event.target === event.currentTarget) closePreview(); }}>
       <section className="w-[min(96vw,1400px)] h-[min(88vh,900px)] flex flex-col border" aria-label="버전 미리보기" style={{ background: "var(--card-glass)", borderColor: "var(--border)", borderRadius: "var(--radius)", boxShadow: "0 24px 70px rgba(15,18,53,0.25)", backdropFilter: "var(--panel-blur)", WebkitBackdropFilter: "var(--panel-blur)" }}>
@@ -306,6 +401,116 @@ export default function FileVersionPanel({ file, searchQuery = "", onViewingVers
             </ul> : <p className="text-xs">빈 압축 파일입니다.</p>}
           </div>}
           {preview.kind === "text" && <pre className="text-xs whitespace-pre-wrap break-all max-h-[72vh] overflow-auto p-4" style={{ background: "var(--muted)", transform: `scale(${previewZoom})`, transformOrigin: "top left" }}>{!searchQuery.trim() && codeLanguageOf(preview.name) ? <CodeHighlight text={preview.text ?? ""} language={codeLanguageOf(preview.name)!} /> : <SearchHighlight text={preview.text ?? ""} query={searchQuery} />}</pre>}
+          {preview.kind === "pptx" && <iframe title={`${preview.name} 프레젠테이션 미리보기`} sandbox="" srcDoc={(preview.html ?? "").replace("</style>", `body{zoom:${previewZoom};}</style>`)} className="w-full border" style={{ height: "100%", minHeight: "520px", borderColor: "var(--border)", borderRadius: "var(--radius-sm)", background: "#e2e8f0" }} />}
+          {preview.kind === "hwpx" && <iframe title={`${preview.name} 한글 문서 미리보기`} sandbox="" srcDoc={(preview.html ?? "").replace("</style>", `body{zoom:${previewZoom};}</style>`)} className="w-full border" style={{ height: "100%", minHeight: "520px", borderColor: "var(--border)", borderRadius: "var(--radius-sm)", background: "#e2e8f0" }} />}
+          {preview.kind === "xlsx" && preview.sheets && (() => {
+            const activeSheet = preview.sheets[activeSheetIndex] ?? preview.sheets[0];
+            if (!activeSheet) return <p className="text-xs">시트가 없습니다.</p>;
+            const shownRows = activeSheet.rows.slice(0, xlsxRowLimit);
+            const hasMore = activeSheet.totalRows > xlsxRowLimit;
+            return (
+              <div className="flex flex-col h-full border rounded-lg overflow-hidden bg-white text-slate-900" style={{ borderColor: "var(--border)" }}>
+                <div className="flex-1 min-h-0 overflow-auto bg-white">
+                  <div style={{ zoom: previewZoom }}>
+                    <table className="border-collapse text-xs w-max min-w-full">
+                      <thead className="sticky top-0 z-10 bg-slate-100">
+                        <tr>
+                          <th className="border border-slate-300 px-2 py-1 text-center font-600 text-slate-500 bg-slate-100 w-10 sticky left-0 z-20">#</th>
+                          {Array.from({ length: activeSheet.maxCol }, (_, cIdx) => (
+                            <th key={cIdx} className="border border-slate-300 px-2.5 py-1 text-center font-700 text-slate-700 min-w-[84px]">
+                              {indexToColLetters(cIdx)}
+                            </th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {shownRows.map((row, rIdx) => (
+                          <tr key={rIdx} className="hover:bg-slate-50">
+                            <td className="border border-slate-300 px-2 py-1 text-center font-600 text-slate-500 bg-slate-50 sticky left-0">{rIdx + 1}</td>
+                            {row.map((cell, cIdx) => {
+                              if (cell.hidden) return null;
+                              return (
+                                <td
+                                  key={cIdx}
+                                  colSpan={cell.colSpan}
+                                  rowSpan={cell.rowSpan}
+                                  className={`border border-slate-300 px-2 py-1 whitespace-pre-wrap break-words max-w-[320px] ${cell.isNumeric ? "text-right tabular-nums" : "text-left"}`}
+                                >
+                                  {cell.value ? <SearchHighlight text={cell.value} query={searchQuery} /> : ""}
+                                </td>
+                              );
+                            })}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                {hasMore && (
+                  <div className="flex items-center justify-center gap-2 shrink-0 py-1.5 border-t border-slate-200 bg-slate-50">
+                    <button
+                      type="button"
+                      onClick={() => setXlsxRowLimit((prev) => prev + 300)}
+                      className="px-3 py-1 rounded border border-slate-300 bg-white text-xs font-600 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                      +300행 더 보기
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setXlsxRowLimit(activeSheet.totalRows)}
+                      className="px-3 py-1 rounded border border-slate-300 bg-white text-xs font-600 text-slate-700 hover:bg-slate-100 cursor-pointer"
+                    >
+                      전체 {activeSheet.totalRows.toLocaleString("ko-KR")}행 보기
+                    </button>
+                  </div>
+                )}
+                <div
+                  className="flex items-center justify-between shrink-0 overflow-x-auto"
+                  style={{
+                    background: "#f1f3f4",
+                    borderTop: "1px solid #d1d5db",
+                    padding: "0 20px",
+                    height: "35px",
+                    boxShadow: "0 -2px 10px rgba(0,0,0,0.05)",
+                  }}
+                >
+                  <div className="flex items-center h-full" role="tablist" aria-label="엑셀 시트 목록">
+                    {preview.sheets.map((sheet, idx) => {
+                      const isActive = idx === activeSheetIndex;
+                      return (
+                        <button
+                          key={`${sheet.name}-${idx}`}
+                          type="button"
+                          role="tab"
+                          aria-selected={isActive}
+                          onClick={() => {
+                            setActiveSheetIndex(idx);
+                            setXlsxRowLimit(300);
+                          }}
+                          className="h-full flex items-center whitespace-nowrap cursor-pointer transition-colors hover:bg-[#e8eaed]"
+                          style={{
+                            padding: "0 20px",
+                            fontSize: "13px",
+                            borderRight: "1px solid #d1d5db",
+                            background: isActive ? "#ffffff" : "#f1f3f4",
+                            color: isActive ? "#1a73e8" : "#5f6368",
+                            fontWeight: isActive ? 600 : 400,
+                            borderBottom: isActive ? "2px solid #1a73e8" : "2px solid transparent",
+                          }}
+                        >
+                          {sheet.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="text-[11px] shrink-0 pl-3" style={{ color: "#5f6368" }}>
+                    총 {activeSheet.totalRows.toLocaleString("ko-KR")}행 · {activeSheet.maxCol}열
+                    {hasMore ? ` (앞 ${shownRows.length.toLocaleString("ko-KR")}행 표시 중)` : ""}
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
           {preview.kind === "office" && <iframe title={`${preview.name} 문서 미리보기`} sandbox="" srcDoc={`<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;min-height:100%;background:#fff}body{zoom:${previewZoom};width:calc(100% / ${previewZoom});box-sizing:border-box;padding:24px;font:14px system-ui,sans-serif;color:#1f2937;line-height:1.6}table{border-collapse:collapse;max-width:none;overflow:auto}td,th{border:1px solid #d1d5db;padding:6px 10px;text-align:left}h1,h2,h3{margin-top:1.2em}img{max-width:100%;height:auto}mark{background:#facc15;color:#422006;border-radius:2px;padding:0 2px}</style></head><body>${highlightOfficeHtml(preview.html ?? "", searchQuery)}</body></html>`} className="w-full border" style={{ height: "100%", minHeight: "520px", borderColor: "var(--border)", borderRadius: "var(--radius-sm)", background: "#fff" }} />}
         </div>
       </section>

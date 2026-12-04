@@ -213,11 +213,18 @@ export interface WorkspaceVersionFields {
 }
 export function saveWorkspaceVersion(db: Db, store: FileStore, userId: string, projectId: string, file: UploadFile & { displayName: string }, fields: WorkspaceVersionFields) {
   const name = workspaceStoragePath(projectId, userId, randomUUID());
+  // 브라우저 FormData는 줄바꿈(\n)을 \r\n으로 변환해 전송하므로 200,000자 제한(DB char_length)을 넘지 않게 정규화 후 자른다.
+  const normalizedSearch = fields.searchText.replace(/\r\n?/g, "\n");
+  const clippedSearch = normalizedSearch.slice(0, 200_000);
+  const searchStatus =
+    normalizedSearch.length > 200_000 && fields.searchStatus === "ready"
+      ? "partial"
+      : (fields.searchStatus || "unsupported");
   return storeObject(db, store, userId, "workspace-files", name, file, async (query) => {
     const result = await scalarJson<{ file_id: number; version_id: number; branched: boolean }>(query,
       "public.register_workspace_search_version($1, $2::bigint, $3::bigint, $4::bigint, $5, $6, $7, $8, $9::text[], $10, $11)",
       [projectId, fields.fileId, fields.baseVersionId, fields.folderId, file.displayName, workspaceFileType(file.displayName), name, fields.note, fields.tags,
-        fields.searchText.slice(0, 2_000_000), fields.searchStatus || "unsupported"]);
+        clippedSearch, searchStatus]);
     return { fileId: result.file_id, versionId: result.version_id, branched: result.branched };
   });
 }
