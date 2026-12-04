@@ -91,16 +91,19 @@ export default function ProfileModal() {
   // 다른 팀원 프로필에는 "이 프로젝트만" 기준인 평가 점수 옆에, 그 사람이
   // 전체적으로 몇 개 프로젝트에 참여했고 몇 명과 함께했는지도 보여준다 —
   // shares_project_with 기준으로 접근 가능한 경우에만 조회된다.
-  const [otherStats, setOtherStats] = useState<ParticipationStats | null>(null);
+  // 칭찬 점수(받은 칭찬 카드 수)는 내 프로필에도 보여야 하므로 통계는 본인 것도 불러온다.
+  // 프로필을 닫으면 viewedMember가 비므로, 다시 열 때마다 새로 받아 방금 받은 칭찬이 반영된다.
+  const [profileStats, setProfileStats] = useState<ParticipationStats | null>(null);
+  const otherStats = isSelfProfile ? null : profileStats;
   useEffect(() => {
-    setOtherStats(null);
-    if (isSelfProfile || !viewedMember?.userId) return;
+    setProfileStats(null);
+    if (!viewedMember?.userId) return;
     let active = true;
     dataRepository.getMemberParticipationStats(viewedMember.userId)
-      .then((stats) => { if (active) setOtherStats(stats); })
-      .catch(() => { if (active) setOtherStats(null); });
+      .then((stats) => { if (active) setProfileStats(stats); })
+      .catch(() => { if (active) setProfileStats(null); });
     return () => { active = false; };
-  }, [isSelfProfile, viewedMember?.userId]);
+  }, [viewedMember?.userId]);
 
   // 보이는 점수(이 프로젝트 기준)가 서비스 전체 사용자 중 상위 몇 %인지. 서버가 비율만 돌려준다.
   const [otherPercentiles, setOtherPercentiles] = useState<EvaluationPercentiles | null>(null);
@@ -452,7 +455,16 @@ export default function ProfileModal() {
                     </HoverTip>
                   )}
                 </div>
-                <h2 className="text-xl font-800 mb-3">{isSelfProfile ? profileName || myName : viewedMember.name}</h2>
+                <div className="flex items-center gap-2 flex-wrap mb-3">
+                  <h2 className="text-xl font-800">{isSelfProfile ? profileName || myName : viewedMember.name}</h2>
+                  {profileStats && (
+                    <HoverTip label="칭찬 점수" detail={`팀원에게 받은 칭찬 카드 ${profileStats.kudosCount}장 · 칭찬을 받을 때마다 1점씩 올라가요`}>
+                      <span aria-label={`칭찬 점수 ${profileStats.kudosCount}점`} className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-800" style={{ background: "var(--muted)", color: "var(--primary-text)", borderRadius: "999px" }}>
+                        <span aria-hidden>👍</span>칭찬 {profileStats.kudosCount}
+                      </span>
+                    </HoverTip>
+                  )}
+                </div>
                 <div className="h-px mb-3" style={{ background: "var(--border)" }} />
                 {isSelfProfile && editSection && <div role="tablist" aria-label="편집 항목" className="flex flex-wrap gap-1.5 mb-4">
                   {EDIT_SECTIONS.map((item) => <button key={item.id} type="button" role="tab" aria-selected={editSection === item.id} onClick={() => setEditSection(item.id)}

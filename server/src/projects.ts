@@ -196,6 +196,7 @@ export class ProjectsController {
       const stats = await scalarJson<Record<string, number | boolean> | null>(query, "public.member_participation_stats($1::uuid)", [targetUserId]);
       return {
         projectCount: Number(stats?.projectCount ?? 0), collaboratorCount: Number(stats?.collaboratorCount ?? 0),
+        kudosCount: Number(stats?.kudosCount ?? 0), // 칭찬 점수: 받은 칭찬 카드 수
         // 남에게 점수를 보여 주는 기준(공개된 종료 평가 프로젝트·평가한 동료 수)과 지금까지의 진행
         evaluationProjects: Number(stats?.evaluationProjects ?? 0), evaluationEvaluators: Number(stats?.evaluationEvaluators ?? 0),
         requiredProjects: Number(stats?.requiredProjects ?? 2), requiredEvaluators: Number(stats?.requiredEvaluators ?? 4),

@@ -35,6 +35,7 @@ const schema = readFileSync(new URL('../supabase/schema.sql', import.meta.url), 
 await db.exec(schema);
 await db.exec(readFileSync(new URL('../supabase/migrations/2612031200_project_kudos.sql', import.meta.url), 'utf8')); // 이미 적용된 스키마 위에서도 안전
 await db.exec(readFileSync(new URL('../supabase/migrations/2612041000_kudos_after_final.sql', import.meta.url), 'utf8')); // 최종 평가 뒤에만(위 파일이 되돌린 함수를 다시 바꾼다)
+await db.exec(readFileSync(new URL('../supabase/migrations/2612041400_kudos_count_in_profile.sql', import.meta.url), 'utf8')); // 프로필 칭찬 점수(다시 실행해도 안전)
 
 // 0 팀장, 1 팀원, 2 다른 팀원, 3 다른 프로젝트 팀원, 4 외부인
 const ids = [0, 1, 2, 3, 4].map((n) => `00000000-0000-0000-0000-${String(n + 1).padStart(12, '0')}`);
@@ -120,6 +121,20 @@ await check('지우기는 보낸 사람과 팀장만', async () => {
   const k3 = await send(1, 'p', M2, '다시 고마워요');
   await login(0); await db.query('delete from project_kudos where id=$1', [k3]); // 팀장이 남의 카드 정리
   assert.equal((await visible(1)).length, 0);
+});
+await check('프로필 칭찬 점수: 받은 카드 수(숨긴 카드 포함, 지운 카드 제외), 함께하는 사람만 본다', async () => {
+  const kudosCount = async (viewer, target) => { await login(viewer); return (await db.query('select member_participation_stats($1) as r', [ids[target]])).rows[0].r.kudosCount; };
+  assert.equal(await kudosCount(2, 2), 0);
+  const a = await send(1, 'p', M2, '정리 고마워요');
+  await send(0, 'p', M2, '발표 고마워요');
+  assert.equal(await kudosCount(2, 2), 2); // 본인
+  assert.equal(await kudosCount(0, 2), 2); // 같은 프로젝트 팀원
+  await login(2); await db.query('select set_kudos_hidden($1,true)', [a]);
+  assert.equal(await kudosCount(1, 2), 2); // 숨겨도 점수는 그대로
+  await login(1); await db.query('delete from project_kudos where id=$1', [a]);
+  assert.equal(await kudosCount(2, 2), 1); // 보낸 사람이 지우면 빠진다
+  await rejects(kudosCount(4, 2), /조회할 수 없는 사용자/); // 외부인
+  await login(0); await db.query("delete from project_kudos where project_id='p'"); // 아래 하루 제한 확인을 위해 원상태로
 });
 await check('하루 20장까지', async () => {
   for (let n = 0; n < 20; n++) await send(2, 'p', L, `고마워요 ${n}`);

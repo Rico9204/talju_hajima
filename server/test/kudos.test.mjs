@@ -38,6 +38,12 @@ test('칭찬 카드 보내기와 목록: 보낸 사람은 서버가 정하고, �
   assert.deepEqual((await call(s.outsider, 'GET', `/projects/${s.p}/kudos`)).body, []);
 });
 
+test('받은 칭찬 카드 수가 프로필 칭찬 점수(participation-stats의 kudosCount)로 나온다', async () => {
+  assert.equal((await call(s.member, 'GET', `/users/${s.member.id}/participation-stats`)).body.kudosCount, 1);
+  assert.equal((await call(s.leader, 'GET', `/users/${s.member.id}/participation-stats`)).body.kudosCount, 1);
+  assert.equal((await call(s.member, 'GET', `/users/${s.leader.id}/participation-stats`)).body.kudosCount, 0);
+});
+
 test('비속어·자기 자신·외부인·빈 내용은 거부', async () => {
   const bad = await call(s.leader, 'POST', `/projects/${s.p}/kudos`, { toMemberId: s.member.memberId, text: '시발 잘했네' });
   assert.equal(bad.status, 400);

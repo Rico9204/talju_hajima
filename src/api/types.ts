@@ -511,6 +511,7 @@ export interface AdminAccount {
 export interface ParticipationStats {
   projectCount: number;
   collaboratorCount: number;
+  kudosCount: number; // 칭찬 점수: 모든 프로젝트에서 받은 칭찬 카드 수(숨긴 카드 포함)
   evaluationProjects: number;
   evaluationEvaluators: number;
   requiredProjects: number;
