@@ -116,8 +116,8 @@ export default function BoardPollView({
           <span
             className="px-2.5 py-0.5 rounded-full flex items-center gap-1"
             style={{
-              background: isClosed ? "var(--muted)" : "rgba(34, 197, 94, 0.15)",
-              color: isClosed ? "var(--muted-foreground)" : "#22c55e",
+              background: isClosed ? "var(--muted)" : "rgba(91, 154, 116, 0.16)",
+              color: isClosed ? "var(--muted-foreground)" : "var(--status-done-text)",
             }}
           >
             <span>{isClosed ? "🔒 마감됨" : "🟢 진행 중"}</span>

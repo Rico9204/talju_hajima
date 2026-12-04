@@ -9,8 +9,8 @@ export default function EvaluationInfoButton({ section }: { section: EvaluationG
   const title = EVALUATION_GUIDE.find((s) => s.id === section)?.title ?? "평가 점수 안내";
   return <>
     <button type="button" onClick={(e) => { e.stopPropagation(); setOpen(true); }} aria-label={`${title} 설명 보기`} title={`${title} 설명 보기`}
-      className="inline-flex items-center justify-center w-4 h-4 shrink-0 align-middle rounded-full text-[10px] font-800 leading-none transition-opacity hover:opacity-70"
-      style={{ border: "1.5px solid var(--muted-foreground)", color: "var(--muted-foreground)", fontFamily: "Georgia, serif" }}>
+      className="inline-flex items-center justify-center w-4 h-4 shrink-0 align-middle rounded-full text-[10px] font-800 leading-none transition-opacity hover:opacity-75"
+      style={{ background: "var(--surface-opaque)", border: "1.5px solid var(--border)", color: "var(--muted-foreground)", fontFamily: "Georgia, serif" }}>
       i
     </button>
     {open && <EvaluationGuide section={section} onClose={() => setOpen(false)} />}

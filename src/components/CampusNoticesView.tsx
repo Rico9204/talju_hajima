@@ -199,9 +199,9 @@ export default function CampusNoticesView({ onRecruitFromNotice }: CampusNotices
   }, [notices, scrappedList, activeTab, searchQuery, sortBy]);
 
   const cardStyle = { background: "var(--card-glass)", borderRadius: "var(--radius)", boxShadow: "var(--shadow-card)", backdropFilter: "var(--panel-blur)", WebkitBackdropFilter: "var(--panel-blur)" } as const;
-  const chipOff = { background: "rgba(15,18,53,.05)", color: "var(--foreground)" } as const;
-  const lightBtn = { background: "rgba(15,18,53,.06)", color: "var(--foreground)", borderRadius: "20px" } as const;
-  const dDayChip = { background: "rgba(201,98,91,.12)", color: "#8f3a35", borderRadius: "10px" } as const;
+  const chipOff = { background: "var(--surface-opaque)", color: "var(--foreground)", border: "1px solid var(--border)" } as const;
+  const lightBtn = { background: "var(--muted)", color: "var(--foreground)", borderRadius: "20px" } as const;
+  const dDayChip = { background: "rgba(201,98,91,.14)", color: "var(--danger-text)", borderRadius: "10px" } as const;
 
   return (
     <div className="space-y-4">
@@ -301,7 +301,7 @@ export default function CampusNoticesView({ onRecruitFromNotice }: CampusNotices
       ) : error ? (
         <div className="p-8 text-center space-y-3" style={cardStyle}>
           <div className="text-2xl">⚠️</div>
-          <div className="text-sm font-700" style={{ color: "#8f3a35" }}>{error}</div>
+          <div className="text-sm font-700" style={{ color: "var(--danger-text)" }}>{error}</div>
           <button
             onClick={() => setSelectedSchool((prev) => prev)}
             className="px-4 py-1.5 text-xs font-700"
@@ -371,7 +371,7 @@ export default function CampusNoticesView({ onRecruitFromNotice }: CampusNotices
                   {(notice.dDay || notice.isPinned) && (
                     <div className="flex items-center gap-1.5 mt-2">
                       {notice.dDay && <span className="text-[11px] font-700 px-2 py-0.5" style={dDayChip}>{notice.dDay}</span>}
-                      {notice.isPinned && <span className="text-[11px] font-700 px-2 py-0.5" style={{ background: "rgba(214,154,78,.16)", color: "#7a4f12", borderRadius: "10px" }}>📌 공지</span>}
+                      {notice.isPinned && <span className="text-[11px] font-700 px-2 py-0.5" style={{ background: "rgba(214,154,78,.16)", color: "var(--status-review-text)", borderRadius: "10px" }}>📌 공지</span>}
                     </div>
                   )}
                   {notice.summary && (

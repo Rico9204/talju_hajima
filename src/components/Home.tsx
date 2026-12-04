@@ -31,13 +31,13 @@ import { unreadProjectCount, useAnnouncements } from "../lib/announcementsStore"
 
 const EVENT_TYPE: Record<ScheduleEventType, { label: string; color: string }> = {
   deadline: { label: "마감", color: "#ef4444" },
-  meeting: { label: "회의", color: "#4a74b5" },
+  meeting: { label: "회의", color: "var(--primary-text)" },
   presentation: { label: "발표", color: "#f59e0b" },
   other: { label: "기타", color: "#8b5cf6" },
 };
 
 const statusStyle: Record<"active" | "done", { label: string; bg: string; color: string }> = {
-  active: { label: "진행 중", bg: "rgba(91,154,116,.14)", color: "#2f6b4a" },
+  active: { label: "진행 중", bg: "rgba(91,154,116,.16)", color: "var(--status-done-text)" },
   done: { label: "완료", bg: "var(--muted)", color: "var(--muted-foreground)" },
 };
 
@@ -92,7 +92,7 @@ export default function Home() {
   const { user } = useAuth();
   const { items: announcements } = useAnnouncements(user?.id);
   const navigate = useNavigate();
-  const { backgroundStyle, glassStyle, lineSafeStyle } = useAccountBackground();
+  const { backgroundStyle, glassStyle, lineSafeStyle, customBgTone } = useAccountBackground();
   const [createOpen, setCreateOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
   // 설정은 메인 화면 탭이 아니라 왼쪽 아래 내 카드 메뉴의 창(UserMenu)으로 연다.
@@ -213,7 +213,7 @@ export default function Home() {
   }
 
   return (
-    <div className="relative h-full w-full overflow-hidden" style={glassStyle as CSSProperties}>
+    <div data-custom-bg={customBgTone} className="relative h-full w-full overflow-hidden" style={glassStyle as CSSProperties}>
       {/* Single filtered background layer, shared with Layout in App.tsx. */}
       <div
         className="absolute inset-0 pointer-events-none"
@@ -498,7 +498,13 @@ export default function Home() {
                   <button
                     onClick={() => setJoinOpen(true)}
                     className="text-xs font-700 px-3.5 py-2"
-                    style={{ background: "rgba(91,154,116,.14)", color: "#2f6b4a", borderRadius: "20px" }}
+                    style={{
+                      background: "color-mix(in srgb, var(--surface-opaque) 86%, #22c55e)",
+                      color: "var(--status-done-text)",
+                      border: "1px solid color-mix(in srgb, var(--status-done-text) 28%, var(--border))",
+                      boxShadow: "var(--shadow-card)",
+                      borderRadius: "20px",
+                    }}
                   >
                     참여하기
                   </button>
@@ -525,7 +531,7 @@ export default function Home() {
                   {[
                     { label: "진행 중", value: projects.filter((p) => p.status === "active").length, color: "var(--foreground)" },
                     { label: "이번 주 일정", value: upcoming.filter((e) => e.date <= todayKst(new Date(Date.now() + 7 * 86_400_000))).length, color: "var(--foreground)" },
-                    { label: "새 알림이 있는 프로젝트", value: projects.filter((p) => hasAlert(p.id)).length, color: "#8f3a35" },
+                    { label: "새 알림이 있는 프로젝트", value: projects.filter((p) => hasAlert(p.id)).length, color: "var(--danger-text)" },
                     { label: "완료", value: projects.filter((p) => p.status === "done").length, color: "var(--foreground)" },
                   ].map((stat) => (
                     <div key={stat.label} className="px-4 py-3.5" style={{ background: "var(--card-glass)", borderRadius: "var(--radius)", boxShadow: "var(--shadow-card)", backdropFilter: "var(--panel-blur)", WebkitBackdropFilter: "var(--panel-blur)" }}>

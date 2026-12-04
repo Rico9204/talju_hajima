@@ -485,7 +485,7 @@ export default function Sidebar({ currentPage, onNavigate, onHome, desktopCollap
               className="text-xs px-1.5 py-0.5 font-600"
               style={{
                 background: project.status === "active" ? "#22c55e18" : "var(--card)",
-                color: project.status === "active" ? "#22c55e" : "var(--muted-foreground)",
+                color: project.status === "active" ? "var(--status-done-text)" : "var(--muted-foreground)",
                 borderRadius: "3px",
               }}
             >
@@ -564,7 +564,7 @@ export default function Sidebar({ currentPage, onNavigate, onHome, desktopCollap
                       className="text-xs px-1.5 py-0.5 font-600 shrink-0"
                       style={{
                         background: p.status === "active" ? "#22c55e18" : "var(--muted)",
-                        color: p.status === "active" ? "#22c55e" : "var(--muted-foreground)",
+                        color: p.status === "active" ? "var(--status-done-text)" : "var(--muted-foreground)",
                         borderRadius: "3px",
                       }}
                     >
@@ -613,11 +613,11 @@ export default function Sidebar({ currentPage, onNavigate, onHome, desktopCollap
               >
                 <span
                   className="w-5 h-5 flex items-center justify-center text-xs font-700 shrink-0"
-                  style={{ background: "#22c55e18", color: "#22c55e", borderRadius: "6px" }}
+                  style={{ background: "#22c55e18", color: "var(--status-done-text)", borderRadius: "6px" }}
                 >
                   →
                 </span>
-                <span className="text-xs font-700" style={{ color: "#22c55e" }}>프로젝트 참여하기</span>
+                <span className="text-xs font-700" style={{ color: "var(--status-done-text)" }}>프로젝트 참여하기</span>
               </button>
             </div>
           </div>

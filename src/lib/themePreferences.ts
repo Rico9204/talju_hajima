@@ -5,7 +5,8 @@ export type ThemeMode = "light" | "dark" | "adaptive";
 
 const STORAGE_KEY = "collabpeer.theme-mode";
 const ADAPTIVE_KEY = "collabpeer.adaptive-dark"; // 배경이 어두운지(배경을 잰 결과)
-const GLASS_KEY = "collabpeer.bg-dark-glass"; // 어두운 배경이 비쳐 반투명 창 안 글자도 밝게 써야 하는지
+const GLASS_KEY = "collabpeer.bg-dark-glass"; // 어두운 배경이 비쳐 라이트 반투명 창 안 글자도 밝게 써야 하는지
+const LIGHT_GLASS_KEY = "collabpeer.bg-light-glass"; // 밝은 배경이 비쳐 다크 반투명 창 안 글자를 어둡게 써야 하는지
 const CHANGE_EVENT = "collabpeer:theme-mode";
 
 export function readThemeMode(): ThemeMode {
@@ -39,8 +40,10 @@ export function applyThemeMode(mode: ThemeMode) {
   const lightOnDark = mode === "light" && readFlag(ADAPTIVE_KEY);
   if (lightOnDark) document.documentElement.dataset.bgDark = "true";
   else delete document.documentElement.dataset.bgDark;
-  if (lightOnDark && readFlag(GLASS_KEY)) document.documentElement.dataset.bgDarkGlass = "true";
+  if (!isDark && readFlag(GLASS_KEY)) document.documentElement.dataset.bgDarkGlass = "true";
   else delete document.documentElement.dataset.bgDarkGlass;
+  if (isDark && readFlag(LIGHT_GLASS_KEY)) document.documentElement.dataset.bgLightGlass = "true";
+  else delete document.documentElement.dataset.bgLightGlass;
 }
 
 export function saveThemeMode(mode: ThemeMode) {
@@ -54,11 +57,12 @@ export function saveThemeMode(mode: ThemeMode) {
 }
 
 // 배경을 잰 결과를 저장한다. 값이 바뀔 때만 테마를 다시 계산한다.
-export function saveAdaptiveDark(dark: boolean, glassLight = false) {
-  if (readFlag(ADAPTIVE_KEY) === dark && readFlag(GLASS_KEY) === glassLight) return;
+export function saveAdaptiveDark(dark: boolean, glassLight = false, glassDark = false) {
+  if (readFlag(ADAPTIVE_KEY) === dark && readFlag(GLASS_KEY) === glassLight && readFlag(LIGHT_GLASS_KEY) === glassDark) return;
   try {
     localStorage.setItem(ADAPTIVE_KEY, dark ? "1" : "0");
     localStorage.setItem(GLASS_KEY, glassLight ? "1" : "0");
+    localStorage.setItem(LIGHT_GLASS_KEY, glassDark ? "1" : "0");
   } catch {
     // Storage may be unavailable in private browsing
   }

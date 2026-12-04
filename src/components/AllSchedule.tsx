@@ -8,7 +8,7 @@ import { todayKst } from "../lib/dday";
 // 메인 화면 "전체 일정": 내가 속한 모든 프로젝트의 일정을 한 달력에 합쳐 보여 준다(프로젝트별 색·필터).
 const TYPE_META: Record<ScheduleEventType, { label: string; color: string }> = {
   deadline: { label: "마감", color: "#ef4444" },
-  meeting: { label: "회의", color: "#4a74b5" },
+  meeting: { label: "회의", color: "var(--primary-text)" },
   presentation: { label: "발표", color: "#f59e0b" },
   other: { label: "기타", color: "#8b5cf6" },
 };
@@ -88,21 +88,21 @@ export default function AllSchedule() {
           <p className="text-xs mt-1" style={{ color: "var(--muted-foreground)" }}>내가 속한 모든 프로젝트의 일정을 한 달력에서 확인해요.</p>
         </div>
         <div className="flex items-center gap-2">
-          <button type="button" onClick={() => setMonth((m) => shiftMonth(m, -1))} aria-label="이전 달" className="text-sm font-700 w-8 h-8" style={{ background: "var(--muted)", borderRadius: "50%" }}>‹</button>
+          <button type="button" onClick={() => setMonth((m) => shiftMonth(m, -1))} aria-label="이전 달" className="text-sm font-700 w-8 h-8 border" style={{ background: "var(--surface-opaque)", borderColor: "var(--border)", borderRadius: "50%" }}>‹</button>
           <span className="text-sm font-700 min-w-24 text-center">{monthLabel}</span>
-          <button type="button" onClick={() => setMonth((m) => shiftMonth(m, 1))} aria-label="다음 달" className="text-sm font-700 w-8 h-8" style={{ background: "var(--muted)", borderRadius: "50%" }}>›</button>
-          <button type="button" onClick={goToday} className="text-xs font-700 px-3 py-1.5" style={{ background: "var(--muted)", borderRadius: "20px" }}>오늘</button>
+          <button type="button" onClick={() => setMonth((m) => shiftMonth(m, 1))} aria-label="다음 달" className="text-sm font-700 w-8 h-8 border" style={{ background: "var(--surface-opaque)", borderColor: "var(--border)", borderRadius: "50%" }}>›</button>
+          <button type="button" onClick={goToday} className="text-xs font-700 px-3 py-1.5 border" style={{ background: "var(--surface-opaque)", borderColor: "var(--border)", borderRadius: "20px" }}>오늘</button>
         </div>
       </div>
 
-      {error && <p role="alert" className="text-sm px-3 py-2" style={{ background: "#ef444412", color: "#ef4444", borderRadius: "var(--radius-sm)" }}>{error}</p>}
+      {error && <p role="alert" className="text-sm px-3 py-2 border" style={{ background: "color-mix(in srgb, var(--surface-opaque) 88%, #ef4444)", borderColor: "var(--border)", color: "var(--danger-text)", borderRadius: "var(--radius-sm)" }}>{error}</p>}
 
       {projectsWithEvents.length > 0 && (
         <div className="flex flex-wrap gap-2" aria-label="프로젝트 필터">
           {projectsWithEvents.map((p) => {
             const on = !hidden.has(p.id);
             return (
-              <button key={p.id} type="button" onClick={() => toggleProject(p.id)} aria-pressed={on} className="flex items-center gap-1.5 text-xs font-600 px-2.5 py-1" style={{ background: on ? `${colorOf(p.id)}1f` : "var(--muted)", color: on ? "var(--foreground)" : "var(--muted-foreground)", borderRadius: "20px", opacity: on ? 1 : 0.6 }}>
+              <button key={p.id} type="button" onClick={() => toggleProject(p.id)} aria-pressed={on} className="flex items-center gap-1.5 text-xs font-600 px-2.5 py-1 border" style={{ background: on ? `color-mix(in srgb, var(--surface-opaque) 84%, ${colorOf(p.id)})` : "var(--surface-opaque)", borderColor: "var(--border)", color: on ? "var(--foreground)" : "var(--muted-foreground)", borderRadius: "20px", opacity: on ? 1 : 0.65 }}>
                 <span className="w-2 h-2 rounded-full" style={{ background: colorOf(p.id) }} />
                 {p.name}
               </button>
@@ -111,9 +111,9 @@ export default function AllSchedule() {
         </div>
       )}
 
-      <div className="p-3 md:p-4" style={{ background: "var(--card-glass, var(--card))", borderRadius: "var(--radius)", boxShadow: "var(--shadow-card)" }}>
+      <div className="p-3 md:p-4" style={{ background: "var(--card-glass)", borderRadius: "var(--radius)", boxShadow: "var(--shadow-card)" }}>
         <div className="grid grid-cols-7 text-center text-[11px] font-700 mb-1" style={{ color: "var(--muted-foreground)" }}>
-          {WEEKDAYS.map((w, i) => <div key={w} className="py-1" style={{ color: i === 0 ? "#ef4444" : i === 6 ? "#2563eb" : undefined }}>{w}</div>)}
+          {WEEKDAYS.map((w, i) => <div key={w} className="py-1" style={{ color: i === 0 ? "var(--danger-text)" : i === 6 ? "var(--primary-text)" : undefined }}>{w}</div>)}
         </div>
         <div className="grid grid-cols-7 gap-px" style={{ background: "var(--border)", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", overflow: "hidden", opacity: loading ? 0.6 : 1 }}>
           {cells.map((day) => {
@@ -142,7 +142,7 @@ export default function AllSchedule() {
         </div>
       </div>
 
-      <div className="p-4" style={{ background: "var(--card-glass, var(--card))", borderRadius: "var(--radius)", boxShadow: "var(--shadow-card)" }}>
+      <div className="p-4" style={{ background: "var(--card-glass)", borderRadius: "var(--radius)", boxShadow: "var(--shadow-card)" }}>
         <h2 className="text-sm font-700 mb-3">{Number(selectedDay.slice(5, 7))}월 {Number(selectedDay.slice(8))}일 일정 · {selectedEvents.length}개</h2>
         {selectedEvents.length === 0 ? (
           <p className="text-xs" style={{ color: "var(--muted-foreground)" }}>{loading ? "불러오는 중…" : "이 날은 일정이 없어요."}</p>

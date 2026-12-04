@@ -72,7 +72,7 @@ function Layout() {
   const { isAdmin } = useProjectManagement();
   const { project } = useProject();
   const currentPage = (location.pathname.split("/")[1] || "dashboard") as Page;
-  const { backgroundStyle, glassStyle } = useAccountBackground();
+  const { backgroundStyle, glassStyle, customBgTone } = useAccountBackground();
   const pinShell = usePinnedScroll(true);
   const pinRow = usePinnedScroll(true);
   const pinMain = usePinnedScroll(false); // main은 세로 스크롤이 정상 동작이라 가로만 고정
@@ -89,7 +89,7 @@ function Layout() {
   }
 
   return (
-    <div ref={pinShell} className="relative h-full w-full overflow-hidden" style={glassStyle}>
+    <div ref={pinShell} data-custom-bg={customBgTone} className="relative h-full w-full overflow-hidden" style={glassStyle}>
       {/* Filter only this stationary background layer. Cards reuse it through
           transparency; scaling keeps the blurred edges outside the viewport. */}
       <div

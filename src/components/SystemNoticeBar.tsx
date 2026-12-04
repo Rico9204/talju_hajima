@@ -22,7 +22,7 @@ export default function SystemNoticeBar() {
       {top ? (
         <div
           className="flex flex-wrap items-center gap-2 px-4 py-2.5 border"
-          style={{ background: top.priority === "urgent" ? "rgba(220, 38, 38, 0.08)" : "var(--card-glass)", borderColor: top.priority === "urgent" ? "rgba(220, 38, 38, 0.35)" : "var(--border)", borderRadius: "var(--radius)", boxShadow: "var(--shadow-card)" }}
+          style={{ background: top.priority === "urgent" ? "color-mix(in srgb, var(--surface-opaque) 88%, #dc2626)" : "var(--card-glass)", borderColor: top.priority === "urgent" ? "rgba(220, 38, 38, 0.35)" : "var(--border)", borderRadius: "var(--radius)", boxShadow: "var(--shadow-card)" }}
         >
           <span aria-hidden="true">📢</span>
           <Badge item={top} />

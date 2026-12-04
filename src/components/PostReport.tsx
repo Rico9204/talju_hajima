@@ -141,8 +141,8 @@ export function PostReportList({ postId }: { postId: number }) {
   const open = reports.filter((r) => r.status === "open").length;
   const statusText = { open: "미처리", resolved: "처리 완료", dismissed: "기각" } as const;
   return (
-    <section className="p-4 space-y-3 border" style={{ background: "#ef444410", borderColor: "#ef444440", borderRadius: "var(--radius)" }}>
-      <h2 className="text-sm font-800" style={{ color: "#ef4444" }}>🚩 신고 {reports.length}건 (미처리 {open}건) — 운영자에게만 보여요</h2>
+    <section className="p-4 space-y-3 border" style={{ background: "color-mix(in srgb, var(--surface-opaque) 88%, #ef4444)", borderColor: "#ef444440", borderRadius: "var(--radius)" }}>
+      <h2 className="text-sm font-800" style={{ color: "var(--danger-text)" }}>🚩 신고 {reports.length}건 (미처리 {open}건) — 운영자에게만 보여요</h2>
       {error && <p role="alert" className="text-xs" style={{ color: "#ef4444" }}>{error}</p>}
       <ul className="space-y-2">
         {reports.map((r) => (

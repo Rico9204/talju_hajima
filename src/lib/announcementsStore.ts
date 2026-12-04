@@ -91,7 +91,7 @@ export const projectAnnouncements = (list: Announcement[], projectId: string) =>
 export const unreadProjectCount = (list: Announcement[], projectId: string) => list.filter((a) => !a.targetAll && !a.read && a.projectIds.includes(projectId)).length;
 
 export const PRIORITY_LABEL: Record<Announcement["priority"], { text: string; color: string; bg: string }> = {
-  urgent: { text: "긴급", color: "#dc2626", bg: "rgba(220, 38, 38, 0.12)" },
-  important: { text: "중요", color: "#d97706", bg: "rgba(245, 158, 11, 0.15)" },
+  urgent: { text: "긴급", color: "var(--danger-text)", bg: "rgba(220, 38, 38, 0.14)" },
+  important: { text: "중요", color: "var(--warning-text)", bg: "rgba(245, 158, 11, 0.16)" },
   normal: { text: "공지", color: "var(--primary-text)", bg: "var(--secondary)" },
 };

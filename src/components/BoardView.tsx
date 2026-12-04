@@ -13,9 +13,9 @@ import { previewOpensAbove } from "../lib/boardPreview";
 const POSTS_PER_PAGE = 10;
 // 카테고리 칩 톤(팔레트 기준으로 낮춘 색): 공지 = 빨강, 자유 = 파랑, 모집 = 초록.
 const CATEGORY_TONE: Record<BoardCategory, { bg: string; color: string }> = {
-  notice: { bg: "rgba(201,98,91,.12)", color: "#8f3a35" },
-  free: { bg: "rgba(74,116,181,.12)", color: "#2f4e80" },
-  recruit: { bg: "rgba(91,154,116,.14)", color: "#2f6b4a" },
+  notice: { bg: "rgba(201,98,91,.14)", color: "var(--danger-text)" },
+  free: { bg: "rgba(74,116,181,.14)", color: "var(--status-inprogress-text)" },
+  recruit: { bg: "rgba(91,154,116,.16)", color: "var(--status-done-text)" },
 };
 type SearchTarget = "title_content" | "title" | "content" | "author" | "tag";
 
@@ -380,8 +380,8 @@ export default function BoardView({
   }
 
   const cardStyle = { background: "var(--card-glass)", borderRadius: "var(--radius)", boxShadow: "var(--shadow-card)", backdropFilter: "var(--panel-blur)", WebkitBackdropFilter: "var(--panel-blur)" } as const;
-  const tagChip = { background: "rgba(74,116,181,.12)", color: "#2f4e80", borderRadius: "10px" } as const;
-  const chipOff = { background: "rgba(15,18,53,.05)", color: "var(--foreground)" } as const;
+  const tagChip = { background: "rgba(74,116,181,.14)", color: "var(--status-inprogress-text)", borderRadius: "10px" } as const;
+  const chipOff = { background: "var(--muted)", color: "var(--foreground)" } as const;
 
   return (
     <div className="w-full">
@@ -403,7 +403,7 @@ export default function BoardView({
       </div>
 
       {error && (
-        <div role="alert" className="mb-4 p-3 text-xs rounded-xl" style={{ background: "#ef444418", color: "#ef4444" }}>
+        <div role="alert" className="mb-4 p-3 text-xs rounded-xl border" style={{ background: "color-mix(in srgb, var(--surface-opaque) 88%, #ef4444)", borderColor: "var(--border)", color: "var(--danger-text)" }}>
           {error}
         </div>
       )}
@@ -502,7 +502,7 @@ export default function BoardView({
                 >
                   <div className="flex items-center gap-2 min-w-0 flex-1">
                     {post.pinned && (
-                      <span className="text-[10px] font-700 px-2 py-0.5 shrink-0" style={{ background: "rgba(201,98,91,.12)", color: "#8f3a35", borderRadius: "10px" }}>📌 필독</span>
+                      <span className="text-[10px] font-700 px-2 py-0.5 shrink-0" style={{ background: "rgba(201,98,91,.14)", color: "var(--danger-text)", borderRadius: "10px" }}>📌 필독</span>
                     )}
                     {catInfo && (
                       <span className="text-[11px] font-700 px-2 py-0.5 shrink-0" style={{ background: tone.bg, color: tone.color, borderRadius: "10px" }}>
@@ -526,13 +526,13 @@ export default function BoardView({
                     ))}
                     {post.tags.length > 3 && <span className="text-[10px] shrink-0 hidden sm:inline" style={{ color: "var(--muted-foreground)" }}>+{post.tags.length - 3}</span>}
                     {post.poll && (
-                      <span className="text-[10px] font-700 px-1.5 py-0.5 shrink-0" style={{ background: "rgba(214,154,78,.16)", color: "#7a4f12", borderRadius: "10px" }} title="투표 진행/마감">📊 투표</span>
+                      <span className="text-[10px] font-700 px-1.5 py-0.5 shrink-0" style={{ background: "rgba(214,154,78,.16)", color: "var(--status-review-text)", borderRadius: "10px" }} title="투표 진행/마감">📊 투표</span>
                     )}
                     {imageCount > 0 && (
-                      <span className="text-[10px] font-700 px-1.5 py-0.5 shrink-0" style={{ background: "rgba(15,18,53,.06)", color: "var(--muted-foreground)", borderRadius: "10px" }} title="이미지 첨부됨 (마우스를 올리면 미리보기)">📷</span>
+                      <span className="text-[10px] font-700 px-1.5 py-0.5 shrink-0" style={{ background: "var(--muted)", color: "var(--muted-foreground)", borderRadius: "10px" }} title="이미지 첨부됨 (마우스를 올리면 미리보기)">📷</span>
                     )}
                     {fileCount > 0 && (
-                      <span className="text-[10px] font-700 px-1.5 py-0.5 shrink-0" style={{ background: "rgba(15,18,53,.06)", color: "var(--muted-foreground)", borderRadius: "10px" }}>📎 {fileCount}</span>
+                      <span className="text-[10px] font-700 px-1.5 py-0.5 shrink-0" style={{ background: "var(--muted)", color: "var(--muted-foreground)", borderRadius: "10px" }}>📎 {fileCount}</span>
                     )}
                   </div>
                   <div className="flex items-center gap-3 text-xs shrink-0" style={{ color: "var(--muted-foreground)" }}>
@@ -639,8 +639,8 @@ export default function BoardView({
                 <span
                   className="text-[10px] font-700 shrink-0 px-1.5 py-0.5 rounded"
                   style={{
-                    background: hoveredPreview.isBlurred ? "rgba(239, 68, 68, 0.12)" : "rgba(74, 116, 181, 0.12)",
-                    color: hoveredPreview.isBlurred ? "#ef4444" : "#4a74b5",
+                    background: hoveredPreview.isBlurred ? "rgba(239, 68, 68, 0.14)" : "rgba(74, 116, 181, 0.14)",
+                    color: hoveredPreview.isBlurred ? "var(--danger-text)" : "var(--primary-text)",
                   }}
                 >
                   {hoveredPreview.isBlurred ? "블러 미리보기" : hoveredPreview.imageCount > 1 ? `이미지 1/${hoveredPreview.imageCount}` : "이미지 미리보기"}

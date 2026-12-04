@@ -1,8 +1,15 @@
-import { useEffect, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import { useOptionalProject } from "../context/ProjectContext";
 import { usePerformanceMode } from "./performancePreferences";
 import { saveAdaptiveDark, useThemeMode } from "./themePreferences";
-import { backgroundIsDark, backgroundLuminance, glassWantsLightText } from "./backgroundLuminance";
+import {
+  backgroundIsDark,
+  backgroundLuminance,
+  customBgNeedsLightText,
+  darkGlassWantsDarkText,
+  glassWantsLightText,
+  luminanceOfCss,
+} from "./backgroundLuminance";
 import { useStillUrl } from "./useStillUrl";
 
 // Shared by every top-level page shell (Layout in App.tsx, Home.tsx) so the
@@ -19,20 +26,53 @@ export function useAccountBackground() {
   const needsBackgroundFilter = !!(currentMember?.backgroundImageUrl || currentMember?.backgroundGradient);
   const backgroundBlur = Math.min(40, Math.max(0, currentMember?.glassBlur ?? 2));
 
-  // 배경 밝기를 잰다(잴 수 없으면 이전 결과 유지): 적응형이면 어두울 때 다크, 라이트 모드면 어두운 배경 위 글자만 밝게.
+  // 단색·그라데이션은 동기 계산이 가능해 첫 렌더부터 바로 글자 대비를 맞춘다. 사진 배경만 비동기로 잰다.
+  const syncLum = currentMember?.backgroundImageUrl
+    ? null
+    : currentMember?.backgroundGradient
+      ? luminanceOfCss(currentMember.backgroundGradient)
+      : currentMember?.backgroundColor
+        ? luminanceOfCss(currentMember.backgroundColor)
+        : null;
+  const [imageLum, setImageLum] = useState<number | null>(null);
+
+  // 배경 밝기를 모든 테마 모드에서 잰다: 적응형 전환뿐 아니라 다크·라이트 모드에서도 커스텀 배경 위 글자·반투명 창 대비를 맞춘다.
   const glassOpacity = currentMember?.glassOpacity ?? 32;
   useEffect(() => {
-    if (themeMode === "dark") return;
     let active = true;
-    void backgroundLuminance({
-      imageUrl: currentMember?.backgroundImageUrl,
-      gradient: currentMember?.backgroundGradient,
-      color: currentMember?.backgroundColor,
-    }).then((lum) => {
-      if (active && lum !== null) saveAdaptiveDark(backgroundIsDark(lum), glassWantsLightText(lum, glassOpacity / 100));
+    const alpha = glassOpacity / 100;
+    if (!currentMember?.backgroundImageUrl) {
+      setImageLum(null);
+      const lum = syncLum ?? 0.93;
+      saveAdaptiveDark(
+        backgroundIsDark(lum),
+        glassWantsLightText(lum, alpha),
+        hasCustomBackground && darkGlassWantsDarkText(lum, alpha),
+      );
+      return () => { active = false; };
+    }
+    void backgroundLuminance({ imageUrl: currentMember.backgroundImageUrl }).then((lum) => {
+      if (!active) return;
+      setImageLum(lum);
+      if (lum !== null) {
+        saveAdaptiveDark(
+          backgroundIsDark(lum),
+          glassWantsLightText(lum, alpha),
+          darkGlassWantsDarkText(lum, alpha),
+        );
+      }
     });
     return () => { active = false; };
-  }, [themeMode, currentMember?.backgroundImageUrl, currentMember?.backgroundGradient, currentMember?.backgroundColor, glassOpacity]);
+  }, [themeMode, hasCustomBackground, syncLum, currentMember?.backgroundImageUrl, glassOpacity]);
+
+  const effectiveCustomLum = currentMember?.backgroundImageUrl ? imageLum : syncLum;
+  // 커스텀 배경 위에 카드 없이 바로 올라가는 글자(제목·부제·메뉴 등)의 극성:
+  // 사진 휘도를 아직 읽지 못했거나 CORS로 못 읽는 경우에도 사진 위에는 어두운 막이 깔리므로 흰 글자+그림자("dark")가 안전하다.
+  const customBgTone: "dark" | "light" | undefined = hasCustomBackground
+    ? effectiveCustomLum === null || customBgNeedsLightText(effectiveCustomLum)
+      ? "dark"
+      : "light"
+    : undefined;
 
   // Priority: custom background image > gradient preset > solid color preset > default.
   // A dark overlay is blended into the image so the glass cards above it stay legible.
@@ -83,6 +123,6 @@ export function useAccountBackground() {
         ? `blur(${backgroundBlur}px)`
         : "none",
     },
-    glassStyle, hasCustomBackground, lineSafeStyle,
+    glassStyle, hasCustomBackground, lineSafeStyle, customBgTone,
   };
 }

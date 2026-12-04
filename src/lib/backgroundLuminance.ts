@@ -62,6 +62,12 @@ export function backgroundIsDark(bgLuminance: number): boolean {
   return bgLuminance < 0.18;
 }
 
+// 커스텀 배경 위에 카드 없이 바로 놓인 글자(제목·부제·사이드 메뉴 등)가 밝은 글자여야 하는지.
+// 오로라(평균 ~0.29)처럼 어두운 구간(#185a9d)이 섞인 그라데이션·사진에서는 흰 글자+어두운 그림자가 훨씬 선명하다.
+export function customBgNeedsLightText(bgLuminance: number): boolean {
+  return bgLuminance < 0.34;
+}
+
 // 라이트 모드에서 흰 반투명 창(사용자가 정한 반투명도 glassAlpha, 0~1)이 어두운 배경 위에 얹히면 회색이 된다.
 // 어두운 글자(#222a3a)와 밝은 글자(#f1f5f9) 중 대비가 더 큰 쪽이 밝은 글자면 true. 반투명도는 읽기만 한다.
 export function glassWantsLightText(bgLuminance: number, glassAlpha: number): boolean {
@@ -69,4 +75,14 @@ export function glassWantsLightText(bgLuminance: number, glassAlpha: number): bo
   const blended = toSrgb(bgLuminance) * (1 - glassAlpha) + glassAlpha;
   const lum = blended <= 0.03928 ? blended / 12.92 : ((blended + 0.055) / 1.055) ** 2.4;
   return (0.95 / (lum + 0.05)) > 1.15 * ((lum + 0.05) / 0.073);
+}
+
+// 다크 모드에서 어두운 반투명 창(rgba(25,29,39, glassAlpha))이 아주 밝은 배경 위에 얹히면 밝은 회색이 된다.
+// 밝은 글자(#e6e9ef)보다 어두운 글자(#222a3a)의 대비가 확실히 더 크면 true.
+export function darkGlassWantsDarkText(bgLuminance: number, glassAlpha: number): boolean {
+  const toSrgb = (l: number) => (l <= 0.0031308 ? l * 12.92 : 1.055 * l ** (1 / 2.4) - 0.055);
+  const darkBase = 29 / 255;
+  const blended = toSrgb(bgLuminance) * (1 - glassAlpha) + darkBase * glassAlpha;
+  const lum = blended <= 0.03928 ? blended / 12.92 : ((blended + 0.055) / 1.055) ** 2.4;
+  return ((lum + 0.05) / 0.073) > 1.15 * (0.87 / (lum + 0.05));
 }

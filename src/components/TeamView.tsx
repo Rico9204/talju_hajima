@@ -180,7 +180,7 @@ export default function TeamView({ onMessage }: { onMessage?: (memberId: string)
           <button
             onClick={() => { setActionError(null); setPendingFinish(true); }}
             className="text-xs font-700 px-3.5 py-2 shrink-0 transition-all"
-            style={{ background: "#22c55e66", color: "#fff", borderRadius: "20px" }}
+            style={{ background: "#16a34a", color: "#fff", borderRadius: "20px", boxShadow: "var(--shadow-card)" }}
           >
             프로젝트 종료
           </button>

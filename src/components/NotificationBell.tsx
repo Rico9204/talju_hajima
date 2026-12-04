@@ -13,7 +13,7 @@ const formatDate = (iso: string) => new Date(iso).toLocaleDateString("ko-KR", { 
 const formatDay = (day: string) => `${day.slice(0, 4)}.${day.slice(5, 7)}.${day.slice(8, 10)}`;
 const kindLabel = (item: AppNotification) => (item.kind === "announcement" ? "관리자 공지" : item.kind === "github" ? "깃허브" : "게시판 공지");
 const kindStyle = (item: AppNotification) =>
-  item.kind === "announcement" ? { background: "#f59e0b22", color: "#b45309" }
+  item.kind === "announcement" ? { background: "#f59e0b22", color: "var(--warning-text)" }
   : item.kind === "github" ? { background: "color-mix(in srgb, var(--primary) 14%, transparent)", color: "var(--primary-text)" }
   : { background: "var(--muted)", color: "var(--muted-foreground)" };
 

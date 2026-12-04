@@ -29,8 +29,8 @@ const priorityLabel: Record<TaskPriority, { label: string; color: string }> = {
   mid: { label: "보통", color: "#d69a4e" },
   low: { label: "낮음", color: "#5b9a74" },
 };
-// 칩 글자는 바탕(반투명)보다 훨씬 진하게 — 배경 사진 위에서도 읽히도록.
-const PRIORITY_TEXT: Record<TaskPriority, string> = { high: "#8f3a35", mid: "#7a4f12", low: "#2f6b4a" };
+// 칩 글자는 바탕(반투명)보다 훨씬 진하게(다크 모드에서는 밝게) — 배경 사진 위에서도 읽히도록.
+const PRIORITY_TEXT: Record<TaskPriority, string> = { high: "var(--danger-text)", mid: "var(--status-review-text)", low: "var(--status-done-text)" };
 const cardStyle = { background: "var(--card-glass)", borderRadius: "var(--radius)", boxShadow: "var(--shadow-card)", backdropFilter: "var(--panel-blur)", WebkitBackdropFilter: "var(--panel-blur)" };
 
 function daysUntilDue(due: string): number | null {
@@ -283,12 +283,12 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
                           {priorityLabel[task.priority].label}
                         </span>
                         {urgent && (
-                          <span className="text-xs font-700 px-2 py-0.5" style={{ background: "rgba(201,98,91,0.14)", color: "#8f3a35", borderRadius: "20px" }}>
+                          <span className="text-xs font-700 px-2 py-0.5" style={{ background: "rgba(201,98,91,0.16)", color: "var(--danger-text)", borderRadius: "20px" }}>
                             {dLeft! < 0 ? "기한 초과" : "마감임박"}
                           </span>
                         )}
                         {task.tags.map((tag) => (
-                          <span key={tag} className="text-xs px-2 py-0.5" style={{ background: "rgba(74,116,181,0.12)", color: "#2f4e80", borderRadius: "20px" }}>
+                          <span key={tag} className="text-xs px-2 py-0.5" style={{ background: "rgba(74,116,181,0.14)", color: "var(--status-inprogress-text)", borderRadius: "20px" }}>
                             {tag}
                           </span>
                         ))}
@@ -329,8 +329,8 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
                         <span
                           className="text-xs font-600 px-2 py-0.5 shrink-0"
                           style={{
-                            background: urgent ? "rgba(201,98,91,0.14)" : "var(--muted)",
-                            color: urgent ? "#8f3a35" : "var(--muted-foreground)",
+                            background: urgent ? "rgba(201,98,91,0.16)" : "var(--muted)",
+                            color: urgent ? "var(--danger-text)" : "var(--muted-foreground)",
                             borderRadius: "20px",
                             fontFamily: "var(--font-jetbrains)",
                           }}
@@ -436,7 +436,7 @@ export default function TaskBoard({ focusTaskId }: { focusTaskId?: number } = {}
                                 </span>
                                 <span
                                   className="text-[11px] font-600 px-2 py-0.5"
-                                  style={{ background: urgent ? "rgba(201,98,91,0.14)" : "var(--muted)", color: urgent ? "#8f3a35" : "var(--muted-foreground)", borderRadius: "20px", fontFamily: "var(--font-jetbrains)" }}
+                                  style={{ background: urgent ? "rgba(201,98,91,0.16)" : "var(--muted)", color: urgent ? "var(--danger-text)" : "var(--muted-foreground)", borderRadius: "20px", fontFamily: "var(--font-jetbrains)" }}
                                 >
                                   {task.due ? `~${shortDue(task.due)}` : "미정"}
                                 </span>

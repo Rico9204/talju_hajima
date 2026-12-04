@@ -747,33 +747,13 @@ math.hwpx-rendered-equation mo,
   --status-review-text: #7a4f12;
   --status-done-text: #2f6b4a;
   --warning-text: #b45309;
+  --danger-text: #b91c1c;
   --mention-text: #e11d48;
   --file-doc: #3d52d5;
   --file-text: #64748b;
   --font-outfit: 'Outfit', sans-serif;
   --font-fraunces: 'Fraunces', serif;
   --font-jetbrains: 'JetBrains Mono', monospace;
-}
-
-/* 라이트 모드인데 배경이 어두울 때(data-bg-dark): 배경 위에 바로 놓인 글자(메뉴 등)만 밝게 쓴다. 창 색·투명도·블러는 그대로.
-   반투명 창과 불투명한 면(입력창, 흰 카드 등) 안은 어두운 글자를 쓰되,
-   어두운 배경이 많이 비쳐 창이 회색이 되면(data-bg-dark-glass) 반투명 창 안도 밝게 쓴다. */
-:root[data-bg-dark] {
-  --foreground: #f1f5f9;
-  --card-foreground: #f1f5f9;
-  --muted-foreground: #cbd5e1;
-}
-:root[data-bg-dark] :is(input, textarea, [style*="var(--card-glass)"], [style*="var(--card)"], [style*="var(--muted)"], [style*="var(--background)"], [style*="var(--secondary)"], [style*="var(--surface-opaque)"], [class*="bg-[var(--card)]"], [class*="bg-[var(--muted)]"], [class*="bg-[var(--background)]"], [class*="bg-white"], .bg-card, .bg-muted, .bg-background, .bg-secondary):not([class*="bg-transparent"]) {
-  --foreground: #222a3a;
-  --card-foreground: #222a3a;
-  --muted-foreground: #4b566b;
-  color: var(--foreground);
-}
-:root[data-bg-dark][data-bg-dark-glass] :is([style*="var(--card-glass)"]):not([class*="bg-transparent"]) {
-  --foreground: #f1f5f9;
-  --card-foreground: #f1f5f9;
-  --muted-foreground: #cbd5e1;
-  color: var(--foreground);
 }
 
 :root[data-theme="dark"],
@@ -822,9 +802,143 @@ math.hwpx-rendered-equation mo,
   --status-review-text: #fbbf24;
   --status-done-text: #4ade80;
   --warning-text: #fbbf24;
+  --danger-text: #f87171;
   --mention-text: #fb7185;
   --file-doc: #8f9ff5;
   --file-text: #a7afbd;
+}
+
+/* 라이트 모드인데 배경이 어두울 때(data-bg-dark): 배경 위에 바로 놓인 글자(메뉴 등)만 밝게 쓴다. */
+:root[data-bg-dark] {
+  --foreground: #f1f5f9;
+  --card-foreground: #f1f5f9;
+  --muted-foreground: #e2e8f0;
+  --primary-text: #93bbfb;
+  --neutral-text: #cbd5e1;
+  --status-todo-text: #cbd5e1;
+  --status-inprogress-text: #93bbfb;
+  --status-review-text: #fcd34d;
+  --status-done-text: #86efac;
+  --warning-text: #fcd34d;
+  --danger-text: #fca5a5;
+}
+
+/* 커스텀 배경(그라데이션·단색·사진) 위에 카드 없이 바로 놓인 글자와, 그 안쪽 카드·입력창 면의 대비를 분리한다.
+   @layer base 안에 두어 text-white·text-red-500 같은 유틸리티 클래스가 덮어쓰이지 않게 한다. */
+@layer base {
+  [data-custom-bg="dark"] {
+    --foreground: #ffffff;
+    --card-foreground: #ffffff;
+    --muted-foreground: #eef2f8;
+    --primary-text: #bfdbfe;
+    --neutral-text: #e2e8f0;
+    --status-todo-text: #e2e8f0;
+    --status-inprogress-text: #bfdbfe;
+    --status-review-text: #fde68a;
+    --status-done-text: #86efac;
+    --warning-text: #fde68a;
+    --danger-text: #fca5a5;
+    color: var(--foreground);
+    text-shadow: 0 1px 3px rgba(15, 18, 53, 0.55), 0 0 1px rgba(15, 18, 53, 0.42);
+  }
+
+  [data-custom-bg="light"] {
+    --foreground: #161d2b;
+    --card-foreground: #161d2b;
+    --muted-foreground: #2b364c;
+    --primary-text: #244785;
+    --neutral-text: #2b364c;
+    --status-todo-text: #2b364c;
+    --status-inprogress-text: #24406e;
+    --status-review-text: #7a4f12;
+    --status-done-text: #1f5c3a;
+    --warning-text: #92400e;
+    --danger-text: #991b1b;
+    color: var(--foreground);
+    text-shadow: 0 1px 2px rgba(255, 255, 255, 0.72), 0 0 1px rgba(255, 255, 255, 0.5);
+  }
+
+  :root[data-performance-mode="performance"] [data-custom-bg] {
+    text-shadow: none;
+  }
+
+  /* 자체 배경을 가진 단색·그라데이션 버튼은 바깥 텍스트 그림자를 물려받지 않는다. */
+  [data-custom-bg] :is([style*="var(--primary)"], [style*="linear-gradient"], button[style*="background"]:not([style*="transparent"]), a[style*="background"]:not([style*="transparent"])) {
+    text-shadow: none;
+  }
+
+  /* 라이트 모드의 불투명 면과 흰 반투명 창(어두운 배경이 강하게 비치지 않거나 불투명 면 안쪽일 때): 어두운 글자 복원 */
+  :root:not([data-theme="dark"]) :is(input, textarea, select, [style*="var(--card)"], [style*="var(--muted)"], [style*="var(--background)"], [style*="var(--secondary)"], [style*="var(--surface-opaque)"], [class*="bg-[var(--card)]"], [class*="bg-[var(--muted)]"], [class*="bg-[var(--background)]"], [class*="bg-[var(--surface-opaque)]"], [class*="bg-white"], .bg-card, .bg-muted, .bg-background, .bg-secondary):not([class*="bg-transparent"]),
+  :root:not([data-theme="dark"]):not([data-bg-dark-glass]) [style*="var(--card-glass)"]:not([class*="bg-transparent"]),
+  :root:not([data-theme="dark"]) :is([style*="var(--card)"], [style*="var(--muted)"], [style*="var(--background)"], [style*="var(--secondary)"], [style*="var(--surface-opaque)"], .bg-card, .bg-muted, .bg-background, .bg-secondary) [style*="var(--card-glass)"]:not([class*="bg-transparent"]) {
+    --foreground: #222a3a;
+    --card-foreground: #222a3a;
+    --muted-foreground: #4b566b;
+    --primary-text: var(--primary);
+    --neutral-text: #454b6e;
+    --status-todo-text: #3a4357;
+    --status-inprogress-text: #2f4e80;
+    --status-review-text: #7a4f12;
+    --status-done-text: #2f6b4a;
+    --warning-text: #b45309;
+    --danger-text: #b91c1c;
+    color: var(--foreground);
+    text-shadow: none;
+  }
+
+  /* 라이트 모드에서 어두운 배경이 많이 비쳐 반투명 창이 어두운 회색이 될 때(불투명 카드 바깥의 최상위 반투명 창만): 밝은 글자 */
+  :root:not([data-theme="dark"])[data-bg-dark-glass] [style*="var(--card-glass)"]:not([class*="bg-transparent"]):not(:is([style*="var(--card)"], [style*="var(--muted)"], [style*="var(--background)"], [style*="var(--secondary)"], [style*="var(--surface-opaque)"], .bg-card, .bg-muted, .bg-background, .bg-secondary) *) {
+    --foreground: #f1f5f9;
+    --card-foreground: #f1f5f9;
+    --muted-foreground: #cbd5e1;
+    --primary-text: #86aef5;
+    --neutral-text: #cbd5e1;
+    --status-todo-text: #cbd5e1;
+    --status-inprogress-text: #86aef5;
+    --status-review-text: #fbbf24;
+    --status-done-text: #4ade80;
+    --warning-text: #fbbf24;
+    --danger-text: #f87171;
+    color: var(--foreground);
+    text-shadow: none;
+  }
+
+  /* 다크 모드의 불투명 어두운 면과 어두운 반투명 창(밝은 배경이 강하게 비치지 않거나 불투명 면 안쪽일 때): 밝은 글자 복원 */
+  :root[data-theme="dark"] :is(input, textarea, select, [style*="var(--card)"], [style*="var(--muted)"], [style*="var(--background)"], [style*="var(--secondary)"], [style*="var(--surface-opaque)"], [class*="bg-[var(--card)]"], [class*="bg-[var(--muted)]"], [class*="bg-[var(--background)]"], [class*="bg-[var(--surface-opaque)]"], .bg-card, .bg-muted, .bg-background, .bg-secondary):not([class*="bg-transparent"]),
+  :root[data-theme="dark"]:not([data-bg-light-glass]) [style*="var(--card-glass)"]:not([class*="bg-transparent"]),
+  :root[data-theme="dark"] :is([style*="var(--card)"], [style*="var(--muted)"], [style*="var(--background)"], [style*="var(--secondary)"], [style*="var(--surface-opaque)"], .bg-card, .bg-muted, .bg-background, .bg-secondary) [style*="var(--card-glass)"]:not([class*="bg-transparent"]) {
+    --foreground: #e6e9ef;
+    --card-foreground: #e6e9ef;
+    --muted-foreground: #a7afbd;
+    --primary-text: #86aef5;
+    --neutral-text: #a7afbd;
+    --status-todo-text: #a7afbd;
+    --status-inprogress-text: #86aef5;
+    --status-review-text: #fbbf24;
+    --status-done-text: #4ade80;
+    --warning-text: #fbbf24;
+    --danger-text: #f87171;
+    color: var(--foreground);
+    text-shadow: none;
+  }
+
+  /* 다크 모드에서 아주 밝은 배경이 많이 비쳐 반투명 창이 밝은 회색이 될 때(불투명 카드 바깥의 최상위 반투명 창만): 어두운 글자 */
+  :root[data-theme="dark"][data-bg-light-glass] [style*="var(--card-glass)"]:not([class*="bg-transparent"]):not(:is([style*="var(--card)"], [style*="var(--muted)"], [style*="var(--background)"], [style*="var(--secondary)"], [style*="var(--surface-opaque)"], .bg-card, .bg-muted, .bg-background, .bg-secondary) *),
+  :root[data-theme="dark"] [class*="bg-white"]:not([class*="bg-transparent"]) {
+    --foreground: #222a3a;
+    --card-foreground: #222a3a;
+    --muted-foreground: #4b566b;
+    --primary-text: #2f4e80;
+    --neutral-text: #454b6e;
+    --status-todo-text: #3a4357;
+    --status-inprogress-text: #2f4e80;
+    --status-review-text: #7a4f12;
+    --status-done-text: #2f6b4a;
+    --warning-text: #b45309;
+    --danger-text: #b91c1c;
+    color: var(--foreground);
+    text-shadow: none;
+  }
 }
 
 html, body, #root {

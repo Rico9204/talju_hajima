@@ -367,11 +367,17 @@ function EvaluationPanel({ phase, prototype, active, method, methodPreview, onBu
       <div
         className="inline-flex items-center gap-2 px-3.5 py-2 mb-4 text-sm"
         style={{
-          background: isDone ? "rgba(91,154,116,0.16)" : midtermSkipped ? "rgba(75,86,107,0.10)" : "rgba(74,116,181,0.14)",
+          background: isDone
+            ? "color-mix(in srgb, var(--surface-opaque) 86%, #22c55e)"
+            : midtermSkipped
+              ? "var(--surface-opaque)"
+              : "color-mix(in srgb, var(--surface-opaque) 86%, var(--primary))",
+          border: "1px solid var(--border)",
+          boxShadow: "var(--shadow-card)",
           borderRadius: "12px",
         }}
       >
-        <span style={{ color: isDone ? "#2f6b4a" : midtermSkipped ? "#4b566b" : "#2f4e80" }}>{isDone ? "★" : midtermSkipped ? "◷" : "◎"}</span>
+        <span style={{ color: isDone ? "var(--status-done-text)" : midtermSkipped ? "var(--muted-foreground)" : "var(--status-inprogress-text)" }}>{isDone ? "★" : midtermSkipped ? "◷" : "◎"}</span>
         <div className="flex items-center gap-1.5 flex-wrap">
           {isDone ? (
             <><strong>최종 평가</strong><span style={{ color: "var(--muted-foreground)" }}>· 평균이 프로필 평점이 됩니다</span></>
@@ -383,7 +389,7 @@ function EvaluationPanel({ phase, prototype, active, method, methodPreview, onBu
         </div>
       </div>
 
-      {error && <div role="alert" className="mb-4 p-4 rounded-xl" style={{ background: "#ef444418" }}>
+      {error && <div role="alert" className="mb-4 p-4 rounded-xl border" style={{ background: "color-mix(in srgb, var(--surface-opaque) 88%, #ef4444)", borderColor: "var(--border)", color: "var(--danger-text)" }}>
         {error} <button type="button" className="underline ml-2" disabled={busy} onClick={() => { setData(null); setRefresh((n) => n + 1); }}>다시 불러오기</button>
       </div>}
       {!data && !error && <p role="status" className="mb-4">평가를 불러오는 중…</p>}
@@ -449,7 +455,7 @@ function EvaluationPanel({ phase, prototype, active, method, methodPreview, onBu
                       </div>
                       <span
                         className="text-[11px] px-2 py-0.5 font-700 shrink-0"
-                        style={{ background: active ? "rgba(255,255,255,0.22)" : peerDone ? "var(--muted)" : "rgba(214,154,78,0.2)", color: active ? "#fff" : peerDone ? "var(--muted-foreground)" : "#7a4f12", borderRadius: "20px", fontFamily: "var(--font-jetbrains)" }}
+                        style={{ background: active ? "rgba(255,255,255,0.22)" : peerDone ? "var(--muted)" : "rgba(214,154,78,0.2)", color: active ? "#fff" : peerDone ? "var(--muted-foreground)" : "var(--status-review-text)", borderRadius: "20px", fontFamily: "var(--font-jetbrains)" }}
                       >
                         {peerDone ? `평균 ${peerAverage.toFixed(1)}` : `${values.length}/${criteria.length} 입력`}
                       </span>
@@ -470,7 +476,7 @@ function EvaluationPanel({ phase, prototype, active, method, methodPreview, onBu
                   <div className="text-xs truncate" style={{ color: "var(--muted-foreground)" }}>{peers[selectedPeer]?.major}</div>
                 </div>
                 {isSubmitted && (
-                  <span className="ml-auto text-xs font-700 px-3 py-1.5" style={{ background: "rgba(91,154,116,0.16)", color: "#2f6b4a", borderRadius: "20px" }}>
+                  <span className="ml-auto text-xs font-700 px-3 py-1.5" style={{ background: "rgba(91,154,116,0.16)", color: "var(--status-done-text)", borderRadius: "20px" }}>
                     ✓ 제출 완료 (비공개)
                   </span>
                 )}
@@ -546,7 +552,7 @@ function EvaluationPanel({ phase, prototype, active, method, methodPreview, onBu
           {/* 제출 줄: 입력 진행과 남은 항목을 항상 보여 준다 */}
           <div className="flex items-center gap-4 flex-wrap mt-4 px-5 py-3" style={cardStyle}>
             {isSubmitted ? (
-              <div className="flex-1 text-sm font-700" style={{ color: "#2f6b4a" }}>✓ 전체 동료 평가 제출 완료 (비공개)</div>
+              <div className="flex-1 text-sm font-700" style={{ color: "var(--status-done-text)" }}>✓ 전체 동료 평가 제출 완료 (비공개)</div>
             ) : (
               <>
                 <div className="flex-1 min-w-[200px]">

@@ -8,6 +8,12 @@ import ProfanityAlertOverlay from "./ProfanityAlertOverlay";
 import { CommentReportButton, PostReportButton, PostReportList } from "./PostReport";
 import type { BoardPost } from "../api/types";
 
+const CATEGORY_BADGE_TONE: Record<BoardPost["category"], { bg: string; color: string }> = {
+  notice: { bg: "rgba(201,98,91,.14)", color: "var(--danger-text)" },
+  free: { bg: "rgba(74,116,181,.14)", color: "var(--status-inprogress-text)" },
+  recruit: { bg: "rgba(91,154,116,.16)", color: "var(--status-done-text)" },
+};
+
 export default function PostDetailView({
   post,
   currentUserId,
@@ -132,7 +138,7 @@ export default function PostDetailView({
             disabled={busy}
             onClick={() => onTogglePinned(post)}
             className="text-xs font-700 px-3.5 py-2 transition-all disabled:opacity-50"
-            style={{ background: "rgba(201,98,91,.12)", color: "#8f3a35", borderRadius: "20px" }}
+            style={{ background: "color-mix(in srgb, var(--surface-opaque) 86%, #ef4444)", color: "var(--danger-text)", border: "1px solid var(--border)", boxShadow: "var(--shadow-card)", borderRadius: "20px" }}
           >
             {post.pinned ? "📌 필독 해제" : "📌 필독으로 지정"}
           </button>
@@ -143,7 +149,7 @@ export default function PostDetailView({
               <button
                 onClick={() => onEditPost(post)}
                 className="text-xs font-700 px-3.5 py-2 transition-all"
-                style={{ background: "#4a74b518", color: "var(--primary-text)", borderRadius: "20px" }}
+                style={{ background: "color-mix(in srgb, var(--surface-opaque) 86%, var(--primary))", color: "var(--primary-text)", border: "1px solid var(--border)", boxShadow: "var(--shadow-card)", borderRadius: "20px" }}
               >
                 ✏️ 게시글 수정
               </button>
@@ -152,7 +158,7 @@ export default function PostDetailView({
               disabled={busy}
               onClick={async () => { if (await ask({ title: "게시글을 삭제할까요?", message: "게시글과 댓글이 삭제되며 되돌릴 수 없습니다." })) onDeletePost(post.id); }}
               className="text-xs font-700 px-3.5 py-2 transition-all disabled:opacity-50"
-              style={{ background: "#ef444418", color: "#ef4444", borderRadius: "20px" }}
+              style={{ background: "color-mix(in srgb, var(--surface-opaque) 86%, #ef4444)", color: "var(--danger-text)", border: "1px solid var(--border)", boxShadow: "var(--shadow-card)", borderRadius: "20px" }}
             >
               🗑️ 게시글 삭제
             </button>
@@ -164,16 +170,18 @@ export default function PostDetailView({
       {isOperator && <PostReportList postId={post.id} />}
 
       {error && (
-        <div role="alert" className="p-3 text-xs rounded-xl" style={{ background: "#ef444418", color: "#ef4444" }}>
+        <div role="alert" className="p-3 text-xs rounded-xl border" style={{ background: "color-mix(in srgb, var(--surface-opaque) 88%, #ef4444)", borderColor: "var(--border)", color: "var(--danger-text)" }}>
           {error}
         </div>
       )}
 
-      {/* Main Post Content Card */}
+      {/* Main Post Content Card — background 단축 속성과 backgroundClip을 같이 쓰면 CSSOM 직렬화에서
+          var(--card)가 빠져 [style*="var(--card)"] 선택자가 풀리므로 backgroundColor + bg-card를 함께 쓴다. */}
       <div
-        className="p-6 md:p-8 space-y-6"
+        className="bg-card p-6 md:p-8 space-y-6"
         style={{
-          background: "var(--card)",
+          backgroundColor: "var(--card)",
+          color: "var(--foreground)",
           borderRadius: "var(--radius)",
           boxShadow: "var(--shadow-card)",
           transform: "translateZ(0)",
@@ -184,11 +192,11 @@ export default function PostDetailView({
       >
         <div className="space-y-2 border-b pb-5" style={{ borderColor: "var(--border)" }}>
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-700 px-3 py-1" style={{ background: catInfo.badgeBg, color: catInfo.badgeColor, borderRadius: "20px" }}>
+            <span className="text-xs font-700 px-3 py-1" style={{ background: CATEGORY_BADGE_TONE[post.category].bg, color: CATEGORY_BADGE_TONE[post.category].color, borderRadius: "20px" }}>
               {catInfo.icon} {catInfo.name}
             </span>
             {post.pinned && (
-              <span className="text-xs font-700 px-2.5 py-1" style={{ background: "#ef444418", color: "#ef4444", borderRadius: "20px" }}>
+              <span className="text-xs font-700 px-2.5 py-1" style={{ background: "rgba(201,98,91,.14)", color: "var(--danger-text)", borderRadius: "20px" }}>
                 📌 필독 공지
               </span>
             )}
@@ -234,12 +242,12 @@ export default function PostDetailView({
 
         {isHtml ? (
           <div
-            className="text-sm md:text-base leading-relaxed p-5 space-y-2 overflow-x-auto"
-            style={{ background: "var(--muted)", borderRadius: "12px", color: "var(--foreground)", backgroundClip: "padding-box" }}
+            className="bg-muted text-sm md:text-base leading-relaxed p-5 space-y-2 overflow-x-auto [&_a]:underline [&_a]:text-[var(--primary-text)]"
+            style={{ backgroundColor: "var(--muted)", borderRadius: "12px", color: "var(--foreground)", backgroundClip: "padding-box" }}
             dangerouslySetInnerHTML={{ __html: getCleanedHtml(post.content) }}
           />
         ) : (
-          <div className="text-sm md:text-base whitespace-pre-wrap leading-relaxed p-5" style={{ background: "var(--muted)", borderRadius: "12px", color: "var(--foreground)", backgroundClip: "padding-box" }}>
+          <div className="bg-muted text-sm md:text-base whitespace-pre-wrap leading-relaxed p-5" style={{ backgroundColor: "var(--muted)", borderRadius: "12px", color: "var(--foreground)", backgroundClip: "padding-box" }}>
             {post.content}
           </div>
         )}
