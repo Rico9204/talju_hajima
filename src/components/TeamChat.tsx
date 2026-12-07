@@ -69,11 +69,19 @@ export default function TeamChat({
   focusMessageId,
   onFocusHandled,
   onOpenFile,
+  embedded = false,
+  onClose,
+  injectedDraft,
+  onInjectedDraftConsumed,
 }: {
   initialChannel?: string
   focusMessageId?: number
   onFocusHandled?: () => void // 바로가기 이동을 마쳤을 때(주소의 messageId를 지워 새 메시지마다 다시 끌려가지 않게)
   onOpenFile?: (fileId: number, folderId: number | null) => void
+  embedded?: boolean // 편집기 우측 사이드바 등 좁은 단일 컬럼으로 끼워 넣을 때 true
+  onClose?: () => void
+  injectedDraft?: { nonce: string; text: string } | null
+  onInjectedDraftConsumed?: () => void
 }) {
   const {
     project,
@@ -516,7 +524,17 @@ export default function TeamChat({
 
   // and up both panes are always shown side by side and this is unused.
 
-  const [mobileShowThread, setMobileShowThread] = useState(false)
+  const [mobileShowThread, setMobileShowThread] = useState(embedded)
+
+  useEffect(() => {
+    if (!injectedDraft) return
+    setMobileShowThread(true)
+    setInput((prev) => (prev.trim() ? `${prev}\n${injectedDraft.text}` : injectedDraft.text))
+    onInjectedDraftConsumed?.()
+    requestAnimationFrame(() => {
+      inputRef.current?.focus()
+    })
+  }, [injectedDraft, onInjectedDraftConsumed])
 
   function selectChannel(channelId: string) {
     setActive(channelId)
@@ -561,7 +579,7 @@ export default function TeamChat({
     setActionMenuOpen(false)
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.id, initialChannelId, currentMember?.id])
+  }, [project?.id, initialChannelId, currentMember?.id])
 
   useEffect(() => {
     const pending = pendingGroupChannel.current
@@ -655,7 +673,7 @@ export default function TeamChat({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, currentMember?.id, chatMessages[active]?.length])
 
-  if (!currentMember) {
+  if (!currentMember || !project) {
     return (
       <div className="p-4 md:p-6 max-w-5xl mx-auto">
         <div className="mb-5">
@@ -928,28 +946,60 @@ export default function TeamChat({
         : formatChatTime(iso)
 
   return (
-    <div className="p-4 md:p-6 max-w-6xl mx-auto flex flex-col h-full md:block md:h-auto">
+    <div
+      className={
+        embedded
+          ? "flex flex-col h-full w-full overflow-hidden"
+          : "p-4 md:p-6 max-w-6xl mx-auto flex flex-col h-full md:block md:h-auto"
+      }
+    >
       <WindowPanel
-        id="chat-main"
+        id={embedded ? "chat-embedded" : "chat-main"}
         title={`채팅 · ${project.name}${project.status === "done" ? " · 종료된 프로젝트 대화 기록" : ""}`}
         collapsible={false}
         lit
-        className="flex flex-col flex-1 min-h-0 md:flex-none md:h-[min(780px,calc(100vh-7rem))] md:min-h-[520px]"
-        bodyClassName="grid grid-cols-1 md:grid-cols-[250px_minmax(0,1fr)] xl:grid-cols-[250px_minmax(0,1fr)_260px] gap-0 overflow-hidden flex-1 min-h-0"
-        style={{
-          background: "var(--card-glass)",
-          borderRadius: "var(--radius)",
-          boxShadow: "var(--shadow-card)",
-          backdropFilter: "var(--panel-blur)",
-          WebkitBackdropFilter: "var(--panel-blur)",
-        }}
+        headerRight={
+          onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="채팅 창 닫기"
+              title="채팅 창 닫기"
+              className="w-6 h-6 rounded hover:bg-black/5 flex items-center justify-center text-xs cursor-pointer shrink-0"
+              style={{ color: "var(--muted-foreground)" }}
+            >
+              ✕
+            </button>
+          ) : undefined
+        }
+        className={
+          embedded
+            ? "flex flex-col flex-1 min-h-0 h-full"
+            : "flex flex-col flex-1 min-h-0 md:flex-none md:h-[min(780px,calc(100vh-7rem))] md:min-h-[520px]"
+        }
+        bodyClassName={
+          embedded
+            ? "grid grid-cols-1 gap-0 overflow-hidden flex-1 min-h-0"
+            : "grid grid-cols-1 md:grid-cols-[250px_minmax(0,1fr)] xl:grid-cols-[250px_minmax(0,1fr)_260px] gap-0 overflow-hidden flex-1 min-h-0"
+        }
+        style={
+          embedded
+            ? { background: "var(--card)", borderRadius: 0 }
+            : {
+                background: "var(--card-glass)",
+                borderRadius: "var(--radius)",
+                boxShadow: "var(--shadow-card)",
+                backdropFilter: "var(--panel-blur)",
+                WebkitBackdropFilter: "var(--panel-blur)",
+              }
+        }
       >
         {/* Channel list */}
         <div
           className={`${
             mobileShowThread ? "hidden" : "flex"
-          } md:flex min-h-0 flex-col`}
-          style={{ borderRight: "1px solid var(--border)" }}
+          } ${embedded ? "" : "md:flex"} min-h-0 flex-col`}
+          style={{ borderRight: embedded ? "none" : "1px solid var(--border)" }}
         >
           <div className="px-3 pt-3 pb-1 shrink-0">
             <input
@@ -1053,21 +1103,22 @@ export default function TeamChat({
         <div
           className={`${
             mobileShowThread ? "flex" : "hidden"
-          } md:flex min-h-0 min-w-0 flex-col`}
+          } ${embedded ? "" : "md:flex"} min-h-0 min-w-0 flex-col`}
         >
           <div
-            className="flex items-center justify-between gap-2.5 px-5 py-3 shrink-0"
+            className={`flex items-center justify-between gap-2.5 ${embedded ? "px-3.5 py-2.5" : "px-5 py-3"} shrink-0`}
             style={{ borderBottom: "1px solid var(--border)" }}
           >
             <div className="flex items-center gap-2.5 min-w-0">
               <button
                 onClick={() => setMobileShowThread(false)}
-                className="md:hidden w-8 h-8 flex items-center justify-center text-base shrink-0"
+                className={`${embedded ? "" : "md:hidden "}w-8 h-8 flex items-center justify-center text-base shrink-0 cursor-pointer`}
                 style={{
                   background: "var(--muted)",
                   color: "var(--muted-foreground)",
                   borderRadius: "8px",
                 }}
+                title="채널 목록 보기"
                 aria-label="채널 목록으로"
               >
                 ←
@@ -2271,6 +2322,7 @@ export default function TeamChat({
           </div>
         </div>
         {/* 채널 정보: 멤버 + 공유된 파일(공유한 시각별) */}
+        {!embedded && (
         <aside
           aria-label="채널 정보"
           className="hidden xl:flex min-h-0 flex-col overflow-y-auto px-4 py-4"
@@ -2374,6 +2426,7 @@ export default function TeamChat({
             ))
           )}
         </aside>
+        )}
       </WindowPanel>
 
       <ChatToolModal

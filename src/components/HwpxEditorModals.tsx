@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
+import type { HwpxHtmlPasteDefaultPref, HwpxHtmlPasteMode } from "../lib/hwpxPaste";
 import {
   CharShapeIcon,
   ParaShapeIcon,
@@ -3018,6 +3019,461 @@ export function DeleteTableCellsModal({
                 취소
               </button>
             </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// HTML 문서 붙이기 대화 상자 (기존 글꼴과 다른 글을 붙여넣을 때 표시 — 한컴오피스 표준 UI)
+export function HtmlPasteModal({
+  isOpen,
+  onConfirm,
+  onClose,
+}: {
+  isOpen: boolean;
+  onConfirm: (mode: HwpxHtmlPasteMode, setAsDefault: boolean) => void;
+  onClose: () => void;
+}) {
+  const [mode, setMode] = useState<HwpxHtmlPasteMode>("text");
+  const [setAsDefault, setSetAsDefault] = useState(false);
+  const [focusedItem, setFocusedItem] = useState<"keep" | "text" | "default" | null>("text");
+  const [showHelpTip, setShowHelpTip] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setMode("text");
+      setSetAsDefault(false);
+      setFocusedItem("text");
+      setShowHelpTip(false);
+      requestAnimationFrame(() => {
+        dialogRef.current?.focus();
+      });
+    }
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  const handleConfirm = () => {
+    onConfirm(mode, setAsDefault);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[1360] flex items-center justify-center p-4 bg-black/20 select-none"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="HTML 문서 붙이기"
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+            return;
+          }
+          if (e.key === "Enter") {
+            e.preventDefault();
+            e.stopPropagation();
+            handleConfirm();
+            return;
+          }
+          if ((e.key === "d" || e.key === "D") && !e.ctrlKey && !e.metaKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            handleConfirm();
+            return;
+          }
+          if (e.key === "ArrowUp") {
+            e.preventDefault();
+            setMode("keep");
+            setFocusedItem("keep");
+            return;
+          }
+          if (e.key === "ArrowDown") {
+            e.preventDefault();
+            setMode("text");
+            setFocusedItem("text");
+            return;
+          }
+          if (e.key === " " && focusedItem === "default") {
+            e.preventDefault();
+            setSetAsDefault((prev) => !prev);
+          }
+        }}
+        className="w-[544px] max-w-[calc(100vw-24px)] bg-white border border-[#7ea4e6] shadow-[0_8px_28px_rgba(0,0,0,0.18)] rounded-[2px] text-neutral-900 overflow-hidden outline-none"
+      >
+        {/* 상단 제목 표시줄 */}
+        <div className="h-9 px-3.5 bg-white border-b border-[#e5e7eb] flex items-center justify-between">
+          <span className="text-[13px] font-normal text-neutral-900 tracking-[-0.01em]">HTML 문서 붙이기</span>
+          <div className="flex items-center gap-3 text-neutral-500">
+            <button
+              type="button"
+              tabIndex={-1}
+              title="사용자 의견"
+              onClick={() => setShowHelpTip((prev) => !prev)}
+              className="w-5 h-5 flex items-center justify-center hover:text-neutral-800 cursor-pointer"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path
+                  d="M2.5 3h11a.5.5 0 0 1 .5.5v7.5a.5.5 0 0 1-.5.5H6.2L3.3 13.8a.25.25 0 0 1-.4-.2V11.5h-.4a.5.5 0 0 1-.5-.5V3.5a.5.5 0 0 1 .5-.5Z"
+                  stroke="currentColor"
+                  strokeWidth="1.2"
+                  strokeLinejoin="round"
+                />
+                <line x1="5" y1="6" x2="11" y2="6" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+                <line x1="5" y1="8.5" x2="9.5" y2="8.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              title="도움말"
+              onClick={() => setShowHelpTip((prev) => !prev)}
+              className="w-5 h-5 flex items-center justify-center text-[13px] leading-none hover:text-neutral-800 cursor-pointer"
+            >
+              ?
+            </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={onClose}
+              aria-label="닫기"
+              className="w-5 h-5 flex items-center justify-center text-[13px] leading-none hover:text-neutral-900 cursor-pointer"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+
+        {showHelpTip && (
+          <div className="px-4 py-2 bg-[#f5f8ff] border-b border-[#dbe7ff] text-[11px] text-neutral-700 leading-relaxed">
+            <strong>원본 형식 유지</strong>는 복사한 글의 글꼴·크기·색상을 유지하며, <strong>텍스트 형식으로 붙이기</strong>는 현재 커서 위치의 글꼴과 문단 서식에 맞춰 붙여넣습니다.
+          </div>
+        )}
+
+        {/* 본문 영역 */}
+        <div className="p-3.5 bg-white flex items-start gap-3">
+          {/* 좌측 그룹 박스 */}
+          <div className="flex-1 border border-[#d6d6d6] rounded-[4px] px-4 py-3.5 bg-white">
+            {/* 데이터 형식 선택 */}
+            <div className="flex items-center gap-3 mb-2.5">
+              <span className="text-[12px] font-bold text-neutral-900 shrink-0">데이터 형식 선택</span>
+              <div className="flex-1 h-px bg-[#e5e5e5]" />
+            </div>
+
+            <div className="pl-2.5 flex flex-col gap-2 mb-3.5">
+              <label
+                onClick={() => {
+                  setMode("keep");
+                  setFocusedItem("keep");
+                }}
+                onDoubleClick={() => {
+                  onConfirm("keep", setAsDefault);
+                }}
+                className="inline-flex items-center gap-2 cursor-pointer w-fit"
+              >
+                <input
+                  type="radio"
+                  name="hwpx-html-paste-mode"
+                  checked={mode === "keep"}
+                  onChange={() => {
+                    setMode("keep");
+                    setFocusedItem("keep");
+                  }}
+                  className="sr-only"
+                />
+                <span
+                  aria-hidden="true"
+                  className={`w-[15px] h-[15px] rounded-full border flex items-center justify-center bg-white shrink-0 ${
+                    mode === "keep" ? "border-[#9ca3af]" : "border-[#bdbdbd]"
+                  }`}
+                >
+                  {mode === "keep" && <span className="w-[7.5px] h-[7.5px] rounded-full bg-[#2563eb]" />}
+                </span>
+                <span
+                  className={`text-[12px] text-neutral-900 px-0.5 leading-[18px] ${
+                    focusedItem === "keep" ? "outline-1 outline-dotted outline-neutral-500" : ""
+                  }`}
+                >
+                  원본 형식 유지
+                </span>
+              </label>
+
+              <label
+                onClick={() => {
+                  setMode("text");
+                  setFocusedItem("text");
+                }}
+                onDoubleClick={() => {
+                  onConfirm("text", setAsDefault);
+                }}
+                className="inline-flex items-center gap-2 cursor-pointer w-fit"
+              >
+                <input
+                  type="radio"
+                  name="hwpx-html-paste-mode"
+                  checked={mode === "text"}
+                  onChange={() => {
+                    setMode("text");
+                    setFocusedItem("text");
+                  }}
+                  className="sr-only"
+                />
+                <span
+                  aria-hidden="true"
+                  className={`w-[15px] h-[15px] rounded-full border flex items-center justify-center bg-white shrink-0 ${
+                    mode === "text" ? "border-[#9ca3af]" : "border-[#bdbdbd]"
+                  }`}
+                >
+                  {mode === "text" && <span className="w-[7.5px] h-[7.5px] rounded-full bg-[#2563eb]" />}
+                </span>
+                <span
+                  className={`text-[12px] text-neutral-900 px-0.5 leading-[18px] ${
+                    focusedItem === "text" ? "outline-1 outline-dotted outline-neutral-500" : ""
+                  }`}
+                >
+                  텍스트 형식으로 붙이기
+                </span>
+              </label>
+            </div>
+
+            {/* 선택 사항 */}
+            <div className="flex items-center gap-3 mb-2.5">
+              <span className="text-[12px] font-bold text-neutral-900 shrink-0">선택 사항</span>
+              <div className="flex-1 h-px bg-[#e5e5e5]" />
+            </div>
+
+            <div className="pl-2.5 mb-3.5">
+              <label
+                onClick={() => setFocusedItem("default")}
+                className="inline-flex items-center gap-2 cursor-pointer w-fit"
+              >
+                <input
+                  type="checkbox"
+                  checked={setAsDefault}
+                  onChange={(e) => {
+                    setSetAsDefault(e.target.checked);
+                    setFocusedItem("default");
+                  }}
+                  className="sr-only"
+                />
+                <span
+                  aria-hidden="true"
+                  className={`w-[15px] h-[15px] rounded-[3px] border flex items-center justify-center shrink-0 ${
+                    setAsDefault ? "bg-[#2563eb] border-[#2563eb]" : "bg-white border-[#bdbdbd]"
+                  }`}
+                >
+                  {setAsDefault && (
+                    <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+                      <path d="M2.2 6.2L4.8 8.8L9.8 3.4" stroke="#ffffff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  )}
+                </span>
+                <span
+                  className={`text-[12px] text-neutral-900 px-0.5 leading-[18px] ${
+                    focusedItem === "default" ? "outline-1 outline-dotted outline-neutral-500" : ""
+                  }`}
+                >
+                  기본 값으로 설정
+                </span>
+              </label>
+            </div>
+
+            <div className="border-t border-[#dedede] my-3" />
+
+            <p className="text-[12px] text-neutral-800 leading-normal tracking-[-0.02em]">
+              HTML 문서 붙이기는 [도구-환경 설정]의 [코드 형식] 탭에서 변경할 수 있습니다.
+            </p>
+          </div>
+
+          {/* 우측 버튼 열 */}
+          <div className="w-[86px] flex flex-col gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleConfirm}
+              className="w-full h-[30px] rounded-[4px] bg-white border-2 border-[#2563eb] hover:bg-[#f4f8ff] text-[12px] text-neutral-900 flex items-center justify-center cursor-pointer outline-none"
+            >
+              <span>
+                확인(<span className="underline underline-offset-2">D</span>)
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full h-[30px] rounded-[4px] bg-white border border-[#cccccc] hover:bg-neutral-50 text-[12px] text-neutral-900 flex items-center justify-center cursor-pointer"
+            >
+              취소
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// [도구-환경 설정] 대화 상자 ([코드 형식] 탭의 HTML 문서 붙이기 기본값 설정 지원)
+export function HwpxPreferencesModal({
+  isOpen,
+  initialTab = "code",
+  htmlPastePref,
+  onSave,
+  onClose,
+}: {
+  isOpen: boolean;
+  initialTab?: "edit" | "code";
+  htmlPastePref: HwpxHtmlPasteDefaultPref;
+  onSave: (nextHtmlPastePref: HwpxHtmlPasteDefaultPref) => void;
+  onClose: () => void;
+}) {
+  const [tab, setTab] = useState<"edit" | "code">(initialTab);
+  const [draftPref, setDraftPref] = useState<HwpxHtmlPasteDefaultPref>(htmlPastePref);
+
+  useEffect(() => {
+    if (isOpen) {
+      setTab(initialTab);
+      setDraftPref(htmlPastePref);
+    }
+  }, [isOpen, initialTab, htmlPastePref]);
+
+  if (!isOpen) return null;
+
+  const handleConfirm = () => {
+    onSave(draftPref);
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-[1360] flex items-center justify-center p-4 bg-black/25 select-none"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onClose();
+        } else if (e.key === "Enter" || ((e.key === "d" || e.key === "D") && e.altKey)) {
+          e.preventDefault();
+          handleConfirm();
+        }
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="환경 설정"
+        onClick={(e) => e.stopPropagation()}
+        className="w-[480px] max-w-[calc(100vw-24px)] bg-white border border-[#7ea4e6] shadow-[0_8px_28px_rgba(0,0,0,0.18)] rounded-[2px] text-neutral-900 overflow-hidden"
+      >
+        <div className="h-9 px-3.5 bg-white border-b border-[#e5e7eb] flex items-center justify-between">
+          <span className="text-[13px] font-normal text-neutral-900">환경 설정</span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="닫기"
+            className="w-5 h-5 flex items-center justify-center text-[13px] text-neutral-500 hover:text-neutral-900 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="p-3.5 bg-[#f7f8fa] flex items-start gap-3">
+          <div className="flex-1">
+            <div className="flex items-end gap-1">
+              <button
+                type="button"
+                onClick={() => setTab("edit")}
+                className={`px-3 py-1.5 text-xs cursor-pointer ${
+                  tab === "edit"
+                    ? "bg-white text-[#1d4ed8] font-bold border border-b-0 border-neutral-300 -mb-px z-10"
+                    : "text-neutral-600 hover:text-neutral-900"
+                }`}
+              >
+                편집
+              </button>
+              <button
+                type="button"
+                onClick={() => setTab("code")}
+                className={`px-3 py-1.5 text-xs cursor-pointer ${
+                  tab === "code"
+                    ? "bg-white text-[#1d4ed8] font-bold border border-b-0 border-neutral-300 -mb-px z-10"
+                    : "text-neutral-600 hover:text-neutral-900"
+                }`}
+              >
+                코드 형식
+              </button>
+            </div>
+
+            <div className="bg-white border border-neutral-300 p-4 min-h-[190px]">
+              {tab === "code" ? (
+                <div>
+                  <div className="flex items-center gap-3 mb-3">
+                    <span className="text-[12px] font-bold text-neutral-900 shrink-0">HTML 문서 붙이기</span>
+                    <div className="flex-1 h-px bg-[#e5e5e5]" />
+                  </div>
+                  <div className="pl-2 flex flex-col gap-2.5 text-[12px]">
+                    {(
+                      [
+                        { id: "ask", label: "대화 상자 표시 (글꼴이 다를 때 묻기)" },
+                        { id: "keep", label: "항상 원본 형식 유지" },
+                        { id: "text", label: "항상 텍스트 형식으로 붙이기" },
+                      ] as const
+                    ).map((opt) => (
+                      <label key={opt.id} className="inline-flex items-center gap-2 cursor-pointer w-fit">
+                        <input
+                          type="radio"
+                          name="hwpx-pref-html-paste"
+                          checked={draftPref === opt.id}
+                          onChange={() => setDraftPref(opt.id)}
+                          className="accent-[#2563eb] cursor-pointer"
+                        />
+                        <span>{opt.label}</span>
+                      </label>
+                    ))}
+                  </div>
+                  <p className="mt-4 pt-3 border-t border-[#e5e5e5] text-[11px] text-neutral-500 leading-relaxed">
+                    복사한 텍스트의 글꼴이 현재 커서 위치의 글꼴과 다를 때 적용할 기본 동작을 지정합니다.
+                  </p>
+                </div>
+              ) : (
+                <div className="text-[12px] text-neutral-600 leading-relaxed">
+                  <div className="flex items-center gap-3 mb-3">
+                    <span className="text-[12px] font-bold text-neutral-900 shrink-0">편집 안내</span>
+                    <div className="flex-1 h-px bg-[#e5e5e5]" />
+                  </div>
+                  <p>실시간 공동 편집 및 한컴 표준(.hwpx) 호환 모드가 활성화되어 있습니다.</p>
+                  <p className="mt-2 text-neutral-500">붙여넣기 형식 설정은 [코드 형식] 탭에서 변경할 수 있습니다.</p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="w-[86px] flex flex-col gap-2 shrink-0 pt-6">
+            <button
+              type="button"
+              onClick={handleConfirm}
+              className="w-full h-[30px] rounded-[4px] bg-white border-2 border-[#2563eb] hover:bg-[#f4f8ff] text-[12px] text-neutral-900 flex items-center justify-center cursor-pointer outline-none"
+            >
+              <span>
+                설정(<span className="underline underline-offset-2">D</span>)
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full h-[30px] rounded-[4px] bg-white border border-[#cccccc] hover:bg-neutral-50 text-[12px] text-neutral-900 flex items-center justify-center cursor-pointer"
+            >
+              취소
+            </button>
           </div>
         </div>
       </div>

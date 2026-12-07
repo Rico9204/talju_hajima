@@ -38,6 +38,7 @@ import {
   HwpxParagraphBlock,
   HwpxShapeBlock,
   HwpxTableBlock,
+  HWPX_SERIF_CSS,
   hwpxCollabKey,
   hwpxCollabText,
   initHwpxYDoc,
@@ -46,7 +47,9 @@ import {
   extractMemosFromHwpxXml,
   serializeBlocksToHwpxXml,
   prepareHwpxPackageEntries,
+  stripHtmlTags,
 } from "../lib/hwpxCollab";
+import HwpxChatSidebar, { ChatBubbleHeaderIcon, type HwpxLocationSharePayload } from "./HwpxChatSidebar";
 import { readZipEntries, writeZipEntries, HWPX_MIME } from "../lib/hwpx";
 import {
   parseHwpEquation,
@@ -149,7 +152,20 @@ import {
   SpellCheckModal,
   CharShapeModal,
   ParaShapeModal,
+  HtmlPasteModal,
+  HwpxPreferencesModal,
 } from "./HwpxEditorModals";
+import {
+  analyzeClipboardPaste,
+  escapeInlineHtml,
+  loadHtmlPastePref,
+  saveHtmlPastePref,
+  spliceParagraphContent,
+  splitRichParagraphByOffset,
+  visibleParagraphLength,
+  type HwpxHtmlPasteDefaultPref,
+  type HwpxHtmlPasteMode,
+} from "../lib/hwpxPaste";
 import { getAllEditorFonts, injectAllWebFonts, type EditorFontItem } from "../lib/editorFonts";
 
 const FONT_FAMILIES = [
@@ -259,9 +275,12 @@ function getSplitText(element: HTMLElement | null): { before: string; after: str
 function setCaretOffset(element: HTMLElement, offset: number) {
   const sel = window.getSelection();
   if (!sel) return;
+  if (!element.firstChild) {
+    element.innerHTML = "<br>";
+  }
   const range = document.createRange();
 
-  if (!element.firstChild || offset === 0) {
+  if (offset <= 0) {
     range.selectNodeContents(element);
     range.collapse(true);
     sel.removeAllRanges();
@@ -1454,6 +1473,7 @@ function ContentEditableParagraph({
   onNavigatePrev,
   onNavigateNext,
   onIndent,
+  onPaste,
   onDragStart,
   onDragEnd,
 }: {
@@ -1475,6 +1495,7 @@ function ContentEditableParagraph({
   onNavigatePrev: (clientX: number) => void;
   onNavigateNext: (clientX: number) => void;
   onIndent: (increase: boolean) => void;
+  onPaste?: (e: React.ClipboardEvent<HTMLParagraphElement>) => void;
   onDragStart?: (idx: number) => void;
   onDragEnd?: () => void;
 }) {
@@ -1757,6 +1778,7 @@ function ContentEditableParagraph({
           isComposingRef.current = false;
           handleInput();
         }}
+        onPaste={onPaste}
         onKeyDown={handleKeyDown}
         className={`${inlineFlow ? "inline" : "w-full min-h-[1.5em]"} p-0 leading-relaxed outline-none whitespace-pre-wrap break-words cursor-text ${alignClass} ${showParaMarks ? "after:content-['↵'] after:text-[#0066cc] after:text-[11px] after:font-sans after:opacity-90 after:ml-0.5 after:select-none after:pointer-events-none" : ""
           }`}
@@ -2601,6 +2623,7 @@ function HwpxEditorModalInner({
   const [isCrossSelecting, setIsCrossSelecting] = useState(false);
   const crossDragRef = useRef<{ startIdx: number; startOffset: number; crossed: boolean } | null>(null);
   const pendingSelectAllRef = useRef(false);
+  const selectAllActiveRef = useRef(false);
   const justFinishedCrossDragRef = useRef(false);
   const lastPointerActionAtRef = useRef(0);
   const lastKnownScrollTopRef = useRef(0);
@@ -2907,23 +2930,6 @@ function HwpxEditorModalInner({
     setTableCellSelection(null);
   };
 
-  const deleteSelected = () => {
-    if (tableCellSelection) {
-      const rMin = Math.min(tableCellSelection.startRow, tableCellSelection.endRow);
-      const rMax = Math.max(tableCellSelection.startRow, tableCellSelection.endRow);
-      const cMin = Math.min(tableCellSelection.startCol, tableCellSelection.endCol);
-      const cMax = Math.max(tableCellSelection.startCol, tableCellSelection.endCol);
-      if (rMax > rMin || cMax > cMin) {
-        setDeleteTableCellsPrompt({ ...tableCellSelection });
-        return;
-      }
-      executeTableCellDelete(tableCellSelection, true);
-      return;
-    }
-    restoreSelection();
-    document.execCommand("delete");
-  };
-
   // 특정 쪽/문단/개체 찾아가기 (Alt+G)
   const handleGoto = (num: number) => {
     setShowGotoModal(false);
@@ -3096,6 +3102,205 @@ function HwpxEditorModalInner({
   tableCellSelectionRef.current = tableCellSelection;
   const isCrossSelectingRef = useRef(isCrossSelecting);
   isCrossSelectingRef.current = isCrossSelecting;
+
+  const setYMapParagraphText = useCallback((yMap: Y.Map<unknown> | undefined, nextText: string) => {
+    if (!yMap) return;
+    const existing = yMap.get("text");
+    if (existing instanceof Y.Text) {
+      existing.delete(0, existing.length);
+      existing.insert(0, nextText);
+    } else {
+      const yt = new Y.Text();
+      yt.insert(0, nextText);
+      yMap.set("text", yt);
+    }
+  }, []);
+
+  const focusParagraphImmediately = useCallback((blockId: string, caretOffset: number) => {
+    const root = canvasRef.current;
+    if (root && root.getAttribute("contenteditable") === "true") {
+      root.removeAttribute("contenteditable");
+    }
+    const pEl = document.querySelector<HTMLElement>(`[data-block-id="${blockId}"] p`);
+    if (!pEl) return;
+    pEl.setAttribute("contenteditable", "true");
+    pEl.focus({ preventScroll: true });
+    setCaretOffset(pEl, caretOffset);
+  }, []);
+
+  const deleteCrossOrAllSelection = useCallback(
+    (replacementText = "", syncDomFocusNow = false): boolean => {
+      const curBlocks = blocksRef.current;
+      const yBlocks = doc.getArray<Y.Map<unknown>>("hwpx_blocks");
+      const isNoteBlk = (b?: HwpxCollabBlock) =>
+        !!b && (b.id.startsWith("footnote-") || b.id.startsWith("endnote-"));
+
+      // 1) 전체 선택(Ctrl+A / 모두 선택) 상태에서 삭제 또는 덮어쓰기 입력
+      if (selectAllActiveRef.current) {
+        selectAllActiveRef.current = false;
+        pendingSelectAllRef.current = false;
+
+        const firstParaIdx = curBlocks.findIndex((b) => b.type === "paragraph" && !isNoteBlk(b));
+        let keepBlockId = "";
+
+        doc.transact(() => {
+          const yMemos = doc.getArray<Y.Map<unknown>>("hwpx_memos");
+          if (yMemos.length > 0) {
+            yMemos.delete(0, yMemos.length);
+          }
+
+          if (firstParaIdx !== -1) {
+            keepBlockId = curBlocks[firstParaIdx].id;
+            for (let i = yBlocks.length - 1; i >= 0; i--) {
+              if (i !== firstParaIdx) {
+                yBlocks.delete(i, 1);
+              }
+            }
+            setYMapParagraphText(yBlocks.get(0), replacementText);
+          } else {
+            keepBlockId = `para-${Date.now()}`;
+            if (yBlocks.length > 0) {
+              yBlocks.delete(0, yBlocks.length);
+            }
+            const m = new Y.Map<unknown>();
+            m.set("id", keepBlockId);
+            m.set("type", "paragraph");
+            const yt = new Y.Text();
+            yt.insert(0, replacementText);
+            m.set("text", yt);
+            m.set("fontFamily", FONT_FAMILIES[0].value);
+            m.set("sizePt", 10);
+            yBlocks.push([m]);
+          }
+        });
+
+        explicitNavigationRef.current = true;
+        lastKnownScrollTopRef.current = 0;
+        if (canvasScrollRef.current) {
+          canvasScrollRef.current.scrollTop = 0;
+        }
+        pendingCaretRef.current = {
+          mode: "offset",
+          blockId: keepBlockId,
+          offset: replacementText.length,
+        };
+        setIsCrossSelecting(false);
+        setSelectedIdx(0);
+        if (syncDomFocusNow) {
+          focusParagraphImmediately(keepBlockId, replacementText.length);
+        }
+        return true;
+      }
+
+      // 2) 다중 문단 드래그 선택 삭제 또는 덮어쓰기 입력
+      const crossSel = getCrossParagraphSelection();
+      if (crossSel) {
+        const startBlock = curBlocks[crossSel.startIdx];
+        const endBlock = curBlocks[crossSel.endIdx];
+        if (startBlock && endBlock && startBlock.type === "paragraph" && endBlock.type === "paragraph") {
+          const root = canvasRef.current;
+          const startP =
+            root?.querySelector<HTMLElement>(`[data-block-type="paragraph"] p[data-block-idx="${crossSel.startIdx}"]`) ?? null;
+          const endP =
+            root?.querySelector<HTMLElement>(`[data-block-type="paragraph"] p[data-block-idx="${crossSel.endIdx}"]`) ?? null;
+          const startSlice = Number(startP?.getAttribute("data-slice-start") || "0") || 0;
+          const endSlice = Number(endP?.getAttribute("data-slice-start") || "0") || 0;
+          const absStart = crossSel.startOffset + startSlice;
+          const absEnd = crossSel.endOffset + endSlice;
+
+          const hasHtml =
+            /<[a-z][\s\S]*>/i.test(startBlock.text || "") || /<[a-z][\s\S]*>/i.test(endBlock.text || "");
+          const { before } = splitRichParagraphByOffset(
+            startBlock.text || "",
+            absStart,
+            visibleParagraphLength(startBlock.text || ""),
+            hasHtml,
+          );
+          const { after } = splitRichParagraphByOffset(endBlock.text || "", 0, absEnd, hasHtml);
+          const ins = hasHtml ? escapeInlineHtml(replacementText) : replacementText;
+          const mergedText = before + ins + after;
+
+          doc.transact(() => {
+            setYMapParagraphText(yBlocks.get(crossSel.startIdx), mergedText);
+            const deleteCount = crossSel.endIdx - crossSel.startIdx;
+            if (deleteCount > 0) {
+              yBlocks.delete(crossSel.startIdx + 1, deleteCount);
+            }
+          });
+
+          const nextOffset = absStart + replacementText.length;
+          explicitNavigationRef.current = true;
+          pendingCaretRef.current = {
+            mode: "offset",
+            blockId: startBlock.id,
+            offset: nextOffset,
+          };
+          setIsCrossSelecting(false);
+          setSelectedIdx(crossSel.startIdx);
+          if (syncDomFocusNow) {
+            focusParagraphImmediately(startBlock.id, nextOffset);
+          }
+          return true;
+        }
+      }
+
+      // 3) isCrossSelecting 상태에서 단일 문단 내 선택인 경우
+      if (isCrossSelectingRef.current) {
+        const sel = window.getSelection();
+        const anchorEl =
+          sel?.anchorNode?.nodeType === Node.ELEMENT_NODE
+            ? (sel.anchorNode as HTMLElement)
+            : sel?.anchorNode?.parentElement;
+        const pEl = anchorEl?.closest<HTMLElement>('[data-block-type="paragraph"] p[data-block-idx]') ?? null;
+        const targetIdx = pEl ? Number(pEl.getAttribute("data-block-idx")) : selectedIdxRef.current;
+        const targetBlk = !isNaN(targetIdx) ? curBlocks[targetIdx] : undefined;
+        if (targetBlk && targetBlk.type === "paragraph") {
+          const visLen = visibleParagraphLength(targetBlk.text || "");
+          let sOff = 0;
+          let eOff = visLen;
+          if (pEl && sel && sel.rangeCount > 0) {
+            try {
+              const rng = sel.getRangeAt(0);
+              const sliceOff = Number(pEl.getAttribute("data-slice-start") || "0") || 0;
+              const preA = document.createRange();
+              preA.selectNodeContents(pEl);
+              preA.setEnd(rng.startContainer, rng.startOffset);
+              sOff = Math.min(visLen, preA.toString().length + sliceOff);
+              const preB = document.createRange();
+              preB.selectNodeContents(pEl);
+              preB.setEnd(rng.endContainer, rng.endOffset);
+              eOff = Math.max(sOff, Math.min(visLen, preB.toString().length + sliceOff));
+            } catch {
+              sOff = 0;
+              eOff = visLen;
+            }
+          }
+          const hasHtml = /<[a-z][\s\S]*>/i.test(targetBlk.text || "");
+          const { before, after } = splitRichParagraphByOffset(targetBlk.text || "", sOff, eOff, hasHtml);
+          const ins = hasHtml ? escapeInlineHtml(replacementText) : replacementText;
+          doc.transact(() => {
+            setYMapParagraphText(yBlocks.get(targetIdx), before + ins + after);
+          });
+          const nextOffset = sOff + replacementText.length;
+          pendingCaretRef.current = {
+            mode: "offset",
+            blockId: targetBlk.id,
+            offset: nextOffset,
+          };
+          setIsCrossSelecting(false);
+          setSelectedIdx(targetIdx);
+          if (syncDomFocusNow) {
+            focusParagraphImmediately(targetBlk.id, nextOffset);
+          }
+          return true;
+        }
+        setIsCrossSelecting(false);
+      }
+
+      return false;
+    },
+    [doc, focusParagraphImmediately, setYMapParagraphText],
+  );
 
   const syncLocalCursor = useCallback(() => {
     const curBlocks = blocksRef.current;
@@ -3401,21 +3606,40 @@ function HwpxEditorModalInner({
       }
     }
     if (!pendingCaretRef.current) return;
+    if (isCrossSelecting) return;
     const target = pendingCaretRef.current;
     pendingCaretRef.current = null;
     const pEl = document.querySelector<HTMLElement>(`[data-block-id="${target.blockId}"] p`);
     if (pEl) {
+      if (pEl.getAttribute("contenteditable") !== "true") {
+        pEl.setAttribute("contenteditable", "true");
+      }
       if (target.mode === "point") {
         setCaretAtPointOrEdge(pEl, target.x, target.toEnd);
       } else {
         pEl.focus({ preventScroll: true });
         setCaretOffset(pEl, target.offset);
+        if (!shouldPreserveScroll) {
+          pEl.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+        const savedOffset = target.offset;
+        const savedBlockId = target.blockId;
+        requestAnimationFrame(() => {
+          const latestP = document.querySelector<HTMLElement>(`[data-block-id="${savedBlockId}"] p`);
+          if (latestP && document.activeElement !== latestP) {
+            if (latestP.getAttribute("contenteditable") !== "true") {
+              latestP.setAttribute("contenteditable", "true");
+            }
+            latestP.focus({ preventScroll: true });
+            setCaretOffset(latestP, savedOffset);
+          }
+        });
       }
     }
     if (shouldPreserveScroll && mainEl) {
       mainEl.scrollTop = lastKnownScrollTopRef.current;
     }
-  }, [blocks, pageBreakIndices]);
+  }, [blocks, pageBreakIndices, isCrossSelecting]);
 
   // 위 문단으로 자연스러운 이동 (중간에 그림, 표, 도형, 수식 등의 개체가 있어도 건너뛰어 이전 문단으로 이동)
   const navigateToPrevParagraph = (currentIdx: number, clientX: number) => {
@@ -5892,10 +6116,13 @@ function HwpxEditorModalInner({
     };
 
     const onSelectionChange = () => {
-      if (!isCrossSelecting || crossDragRef.current?.crossed || pendingSelectAllRef.current) return;
+      if (pendingSelectAllRef.current) return;
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed) {
-        setIsCrossSelecting(false);
+        selectAllActiveRef.current = false;
+        if (isCrossSelecting && !crossDragRef.current?.crossed) {
+          setIsCrossSelecting(false);
+        }
       }
     };
 
@@ -5924,34 +6151,25 @@ function HwpxEditorModalInner({
   // 단축키 (Ctrl+S / Cmd+S: 클라우드 저장, Ctrl+Z: 실행 취소, Ctrl+Y / Ctrl+Shift+Z: 다시 실행, P: 선택된 개체 속성 다이얼로그, Delete/Backspace: 선택된 개체 삭제)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      // 문단 간 연속 텍스트 드래그 선택 시 Delete/Backspace 처리
-      const crossSel = getCrossParagraphSelection();
-      if (crossSel && (e.key === "Backspace" || e.key === "Delete") && !e.ctrlKey && !e.altKey && !e.metaKey) {
-        e.preventDefault();
-        const yBlocks = doc.getArray<Y.Map<unknown>>("hwpx_blocks");
-        const startBlock = blocks[crossSel.startIdx];
-        const endBlock = blocks[crossSel.endIdx];
-        if (startBlock && endBlock && startBlock.type === "paragraph" && endBlock.type === "paragraph") {
-          const startText = startBlock.text || "";
-          const endText = endBlock.text || "";
-          const mergedText = startText.slice(0, crossSel.startOffset) + endText.slice(crossSel.endOffset);
-          doc.transact(() => {
-            const yStart = yBlocks.get(crossSel.startIdx);
-            if (yStart) {
-              const yText = yStart.get("text") as Y.Text;
-              if (yText) {
-                yText.delete(0, yText.length);
-                yText.insert(0, mergedText);
-              }
-            }
-            const deleteCount = crossSel.endIdx - crossSel.startIdx;
-            yBlocks.delete(crossSel.startIdx + 1, deleteCount);
-          });
-          pendingCaretRef.current = { mode: "offset", blockId: startBlock.id, offset: crossSel.startOffset };
-          setIsCrossSelecting(false);
-          setSelectedIdx(crossSel.startIdx);
+      // 전체 선택(Ctrl+A) 또는 문단 간 연속 텍스트 드래그 선택 시 Delete / Backspace / Enter 처리
+      if (
+        (e.key === "Backspace" || e.key === "Delete" || (e.key === "Enter" && !e.shiftKey)) &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey
+      ) {
+        if (
+          (selectAllActiveRef.current || isCrossSelectingRef.current || getCrossParagraphSelection()) &&
+          deleteCrossOrAllSelection("")
+        ) {
+          e.preventDefault();
+          return;
         }
-        return;
+      }
+
+      if (e.key === "Escape" && (isCrossSelectingRef.current || selectAllActiveRef.current)) {
+        selectAllActiveRef.current = false;
+        setIsCrossSelecting(false);
       }
 
       if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "a") {
@@ -6194,7 +6412,7 @@ function HwpxEditorModalInner({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [runSave, blocks, selectedIdx, undoManager]);
+  }, [runSave, blocks, selectedIdx, undoManager, deleteCrossOrAllSelection]);
 
   // 컨텍스트 메뉴 및 상단 풀다운 메뉴 닫기 핸들러
   useEffect(() => {
@@ -6235,6 +6453,37 @@ function HwpxEditorModalInner({
   } | null>(null);
 
   const copiedTextBufferRef = useRef<string>("");
+  const copiedRichBufferRef = useRef<{
+    plainText: string;
+    htmlText: string;
+    sourceFontFamily: string;
+  } | null>(null);
+  const [htmlPastePref, setHtmlPastePref] = useState<HwpxHtmlPasteDefaultPref>(() => loadHtmlPastePref());
+  const [showPreferencesModal, setShowPreferencesModal] = useState(false);
+  const [showChatSidebar, setShowChatSidebar] = useState(false);
+  const [chatUnreadCount, setChatUnreadCount] = useState(0);
+  const [pendingLocationShare, setPendingLocationShare] = useState<HwpxLocationSharePayload | null>(null);
+  const consumeLocationShare = useCallback(() => setPendingLocationShare(null), []);
+  const [pendingHtmlPaste, setPendingHtmlPaste] = useState<
+    | {
+        kind: "single";
+        targetIdx: number;
+        selStart: number;
+        selEnd: number;
+        plainLines: string[];
+        richLines: string[];
+      }
+    | {
+        kind: "cross";
+        startIdx: number;
+        startOffset: number;
+        endIdx: number;
+        endOffset: number;
+        plainLines: string[];
+        richLines: string[];
+      }
+    | null
+  >(null);
 
   // 서식 복사 (모양 복사)
   const handleCopyFormat = () => {
@@ -8013,24 +8262,105 @@ function HwpxEditorModalInner({
     URL.revokeObjectURL(a.href);
   };
 
-  // 클립보드 오려두기 / 복사 / 붙여넣기
-  useEffect(() => {
-    const syncSelectionToBuffer = () => {
-      const sel = window.getSelection();
-      const txt = sel?.toString() ?? "";
-      if (txt) copiedTextBufferRef.current = txt;
-    };
-    document.addEventListener("copy", syncSelectionToBuffer);
-    document.addEventListener("cut", syncSelectionToBuffer);
-    return () => {
-      document.removeEventListener("copy", syncSelectionToBuffer);
-      document.removeEventListener("cut", syncSelectionToBuffer);
+  // 클립보드 오려두기 / 복사 / 붙여넣기 (인라인·문단 글꼴 감지 및 HTML 문서 붙이기 지원)
+  const resolveInlineFontInParagraph = (
+    pEl: HTMLElement | null,
+    containerNode: Node | null,
+    blockFontFamily?: string,
+  ): string => {
+    if (pEl && containerNode) {
+      let cur: HTMLElement | null =
+        containerNode.nodeType === Node.ELEMENT_NODE
+          ? (containerNode as HTMLElement)
+          : containerNode.parentElement;
+      while (cur && cur !== pEl && pEl.contains(cur)) {
+        const inlineFont = cur.style?.fontFamily || cur.getAttribute("face");
+        if (inlineFont && inlineFont.trim()) {
+          return inlineFont.trim();
+        }
+        cur = cur.parentElement;
+      }
+    }
+    return blockFontFamily || HWPX_SERIF_CSS;
+  };
+
+  const captureCopiedSelectionMeta = useCallback(() => {
+    const sel = window.getSelection();
+    const txt = sel?.toString() ?? "";
+    if (!txt || !sel || sel.rangeCount === 0) return;
+    copiedTextBufferRef.current = txt;
+
+    const root = canvasRef.current;
+    if (!root || !sel.anchorNode || !root.contains(sel.anchorNode)) {
+      copiedRichBufferRef.current = null;
+      return;
+    }
+
+    const anchorEl =
+      sel.anchorNode.nodeType === Node.ELEMENT_NODE
+        ? (sel.anchorNode as HTMLElement)
+        : sel.anchorNode.parentElement;
+    const pEl = anchorEl?.closest<HTMLElement>('[data-block-type="paragraph"] p[data-block-idx]') ?? null;
+    if (!pEl) {
+      copiedRichBufferRef.current = null;
+      return;
+    }
+
+    const bIdx = Number(pEl.getAttribute("data-block-idx"));
+    const blk = !isNaN(bIdx) ? blocksRef.current[bIdx] : undefined;
+    const paraBlock = blk && blk.type === "paragraph" ? blk : undefined;
+    const sourceFontFamily = resolveInlineFontInParagraph(pEl, sel.anchorNode, paraBlock?.fontFamily);
+
+    let htmlText = "";
+    try {
+      const container = document.createElement("div");
+      container.appendChild(sel.getRangeAt(0).cloneContents());
+      let inner = container.innerHTML;
+      if (paraBlock?.bold) inner = `<b>${inner}</b>`;
+      if (paraBlock?.italic) inner = `<i>${inner}</i>`;
+      if (paraBlock?.underline) inner = `<u>${inner}</u>`;
+      if (paraBlock?.strikethrough) inner = `<s>${inner}</s>`;
+      const styleParts: string[] = [`font-family:${sourceFontFamily.replace(/"/g, "'")}`];
+      if (paraBlock?.sizePt) styleParts.push(`font-size:${paraBlock.sizePt}pt`);
+      if (paraBlock?.color) styleParts.push(`color:${paraBlock.color}`);
+      htmlText = `<span style="${styleParts.join(";")}">${inner}</span>`;
+    } catch {
+      htmlText = "";
+    }
+
+    copiedRichBufferRef.current = {
+      plainText: txt,
+      htmlText,
+      sourceFontFamily,
     };
   }, []);
+
+  useEffect(() => {
+    document.addEventListener("copy", captureCopiedSelectionMeta);
+    document.addEventListener("cut", captureCopiedSelectionMeta);
+    return () => {
+      document.removeEventListener("copy", captureCopiedSelectionMeta);
+      document.removeEventListener("cut", captureCopiedSelectionMeta);
+    };
+  }, [captureCopiedSelectionMeta]);
+
+  const writeYMapParagraphText = (yMap: Y.Map<unknown> | undefined, nextText: string) => {
+    if (!yMap) return;
+    const existing = yMap.get("text");
+    if (existing instanceof Y.Text) {
+      existing.delete(0, existing.length);
+      existing.insert(0, nextText);
+    } else {
+      const yt = new Y.Text();
+      yt.insert(0, nextText);
+      yMap.set("text", yt);
+    }
+  };
 
   const handleCut = () => {
     const crossSel = getCrossParagraphSelection();
     if (crossSel) {
+      captureCopiedSelectionMeta();
       const selText = window.getSelection()?.toString() ?? "";
       if (selText) {
         copiedTextBufferRef.current = selText;
@@ -8040,108 +8370,225 @@ function HwpxEditorModalInner({
       const startBlock = blocks[crossSel.startIdx];
       const endBlock = blocks[crossSel.endIdx];
       if (startBlock && endBlock && startBlock.type === "paragraph" && endBlock.type === "paragraph") {
-        const mergedText = (startBlock.text || "").slice(0, crossSel.startOffset) + (endBlock.text || "").slice(crossSel.endOffset);
+        const root = canvasRef.current;
+        const startP = root?.querySelector<HTMLElement>(`[data-block-type="paragraph"] p[data-block-idx="${crossSel.startIdx}"]`);
+        const endP = root?.querySelector<HTMLElement>(`[data-block-type="paragraph"] p[data-block-idx="${crossSel.endIdx}"]`);
+        const startSlice = Number(startP?.getAttribute("data-slice-start") || "0") || 0;
+        const endSlice = Number(endP?.getAttribute("data-slice-start") || "0") || 0;
+        const absStart = crossSel.startOffset + startSlice;
+        const absEnd = crossSel.endOffset + endSlice;
+        const hasHtml = /<[a-z][\s\S]*>/i.test(startBlock.text || "") || /<[a-z][\s\S]*>/i.test(endBlock.text || "");
+        const { before } = splitRichParagraphByOffset(startBlock.text || "", absStart, visibleParagraphLength(startBlock.text || ""), hasHtml);
+        const { after } = splitRichParagraphByOffset(endBlock.text || "", 0, absEnd, hasHtml);
+        const mergedText = before + after;
         doc.transact(() => {
-          const yStart = yBlocks.get(crossSel.startIdx);
-          const yText = yStart?.get("text") as Y.Text | undefined;
-          if (yText) {
-            yText.delete(0, yText.length);
-            yText.insert(0, mergedText);
-          }
+          writeYMapParagraphText(yBlocks.get(crossSel.startIdx), mergedText);
           yBlocks.delete(crossSel.startIdx + 1, crossSel.endIdx - crossSel.startIdx);
         });
-        pendingCaretRef.current = { mode: "offset", blockId: startBlock.id, offset: crossSel.startOffset };
+        pendingCaretRef.current = { mode: "offset", blockId: startBlock.id, offset: absStart };
         setIsCrossSelecting(false);
         setSelectedIdx(crossSel.startIdx);
       }
       return;
     }
     restoreSelection();
+    captureCopiedSelectionMeta();
     const selText = window.getSelection()?.toString() ?? "";
-    if (selText) {
-      copiedTextBufferRef.current = selText;
+    const copiedByExec = document.execCommand("cut");
+    if (!copiedByExec && selText) {
       navigator.clipboard?.writeText(selText).catch(() => { });
     }
-    document.execCommand("cut");
     triggerActiveBlockInput();
   };
 
   const handleCopy = () => {
     restoreSelection();
+    captureCopiedSelectionMeta();
     const selText = window.getSelection()?.toString() ?? "";
-    if (selText) {
-      copiedTextBufferRef.current = selText;
+    const copiedByExec = document.execCommand("copy");
+    if (!copiedByExec && selText) {
       navigator.clipboard?.writeText(selText).catch(() => { });
     }
-    document.execCommand("copy");
   };
 
-  const handlePaste = async (explicitBlockIdx?: number) => {
-    let pasteText = "";
-    try {
-      const clip = await navigator.clipboard?.readText();
-      if (clip) pasteText = clip;
-    } catch {
-      // 클립보드 읽기 권한이 거부된 경우 내부 버퍼 폴백 사용
+  const executeParagraphPaste = (
+    snapshot: NonNullable<typeof pendingHtmlPaste>,
+    mode: HwpxHtmlPasteMode,
+  ) => {
+    const yBlocks = doc.getArray<Y.Map<unknown>>("hwpx_blocks");
+
+    if (snapshot.kind === "cross") {
+      const startBlock = blocks[snapshot.startIdx];
+      const endBlock = blocks[snapshot.endIdx];
+      if (!startBlock || !endBlock || startBlock.type !== "paragraph" || endBlock.type !== "paragraph") return;
+
+      const existingHasHtml =
+        /<[a-z][\s\S]*>/i.test(startBlock.text || "") || /<[a-z][\s\S]*>/i.test(endBlock.text || "");
+      const useRich = mode === "keep";
+      const needHtml = existingHasHtml || useRich;
+      const { before } = splitRichParagraphByOffset(
+        startBlock.text || "",
+        snapshot.startOffset,
+        visibleParagraphLength(startBlock.text || ""),
+        needHtml,
+      );
+      const { after } = splitRichParagraphByOffset(endBlock.text || "", 0, snapshot.endOffset, needHtml);
+
+      const safePlain = snapshot.plainLines.length > 0 ? snapshot.plainLines : [""];
+      const insertLines = useRich
+        ? snapshot.richLines.length > 0
+          ? snapshot.richLines
+          : [""]
+        : needHtml
+          ? safePlain.map(escapeInlineHtml)
+          : safePlain;
+
+      let focusId = startBlock.id;
+      let focusOffset = Math.max(0, snapshot.startOffset) + (safePlain[0]?.length ?? 0);
+
+      doc.transact(() => {
+        const delCount = snapshot.endIdx - snapshot.startIdx;
+        if (delCount > 0) yBlocks.delete(snapshot.startIdx + 1, delCount);
+        if (insertLines.length === 1) {
+          writeYMapParagraphText(yBlocks.get(snapshot.startIdx), before + insertLines[0] + after);
+        } else {
+          writeYMapParagraphText(yBlocks.get(snapshot.startIdx), before + insertLines[0]);
+          const extraMaps: Y.Map<unknown>[] = [];
+          for (let i = 1; i < insertLines.length; i++) {
+            const isLast = i === insertLines.length - 1;
+            const newId = `para-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${i}`;
+            const m = new Y.Map<unknown>();
+            m.set("id", newId);
+            m.set("type", "paragraph");
+            const yt = new Y.Text();
+            yt.insert(0, isLast ? insertLines[i] + after : insertLines[i]);
+            m.set("text", yt);
+            if (startBlock.align) m.set("align", startBlock.align);
+            if (startBlock.fontFamily) m.set("fontFamily", startBlock.fontFamily);
+            if (startBlock.sizePt) m.set("sizePt", startBlock.sizePt);
+            extraMaps.push(m);
+            if (isLast) {
+              focusId = newId;
+              focusOffset = safePlain[Math.min(i, safePlain.length - 1)]?.length ?? 0;
+            }
+          }
+          yBlocks.insert(snapshot.startIdx + 1, extraMaps);
+        }
+      });
+
+      setIsCrossSelecting(false);
+      pendingCaretRef.current = { mode: "offset", blockId: focusId, offset: focusOffset };
+      setSelectedIdx(snapshot.startIdx + insertLines.length - 1);
+      return;
     }
-    if (!pasteText) {
-      pasteText = copiedTextBufferRef.current;
+
+    const targetBlock = blocks[snapshot.targetIdx];
+    if (!targetBlock || targetBlock.type !== "paragraph") return;
+
+    const { firstLineText, extraLinesText, caretOffset } = spliceParagraphContent({
+      existingText: targetBlock.text || "",
+      selStart: snapshot.selStart,
+      selEnd: snapshot.selEnd,
+      plainLines: snapshot.plainLines,
+      richLines: snapshot.richLines,
+      mode,
+    });
+
+    let focusId = targetBlock.id;
+    doc.transact(() => {
+      writeYMapParagraphText(yBlocks.get(snapshot.targetIdx), firstLineText);
+      if (extraLinesText.length > 0) {
+        const extraMaps: Y.Map<unknown>[] = extraLinesText.map((lineText, idx) => {
+          const newId = `para-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${idx}`;
+          if (idx === extraLinesText.length - 1) focusId = newId;
+          const m = new Y.Map<unknown>();
+          m.set("id", newId);
+          m.set("type", "paragraph");
+          const yt = new Y.Text();
+          yt.insert(0, lineText);
+          m.set("text", yt);
+          if (targetBlock.align) m.set("align", targetBlock.align);
+          if (targetBlock.fontFamily) m.set("fontFamily", targetBlock.fontFamily);
+          if (targetBlock.sizePt) m.set("sizePt", targetBlock.sizePt);
+          return m;
+        });
+        yBlocks.insert(snapshot.targetIdx + 1, extraMaps);
+      }
+    });
+
+    pendingCaretRef.current = { mode: "offset", blockId: focusId, offset: caretOffset };
+    setSelectedIdx(snapshot.targetIdx + extraLinesText.length);
+  };
+
+  const processPasteWithFontCheck = (
+    rawPlainText: string,
+    rawHtmlText: string,
+    explicitBlockIdx?: number,
+    eventParagraphEl?: HTMLElement | null,
+  ) => {
+    let effectivePlain = rawPlainText;
+    let effectiveHtml = rawHtmlText;
+    let fallbackSourceFontFamily: string | undefined;
+
+    if (
+      copiedRichBufferRef.current &&
+      effectivePlain &&
+      copiedRichBufferRef.current.plainText === effectivePlain
+    ) {
+      fallbackSourceFontFamily = copiedRichBufferRef.current.sourceFontFamily;
+      if (!effectiveHtml && copiedRichBufferRef.current.htmlText) {
+        effectiveHtml = copiedRichBufferRef.current.htmlText;
+      }
     }
-    if (!pasteText) {
+
+    if (!effectivePlain && effectiveHtml) {
+      const tmp = new DOMParser().parseFromString(effectiveHtml, "text/html");
+      effectivePlain = tmp.body?.textContent ?? "";
+    }
+
+    if (!effectivePlain && !effectiveHtml) {
       showToast("붙여넣을 텍스트가 클립보드에 없습니다.");
       return;
     }
-    const normalized = pasteText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-    const lines = normalized.split("\n");
-    const yBlocks = doc.getArray<Y.Map<unknown>>("hwpx_blocks");
 
     const crossSel = getCrossParagraphSelection();
     if (crossSel) {
       const startBlock = blocks[crossSel.startIdx];
       const endBlock = blocks[crossSel.endIdx];
       if (startBlock && endBlock && startBlock.type === "paragraph" && endBlock.type === "paragraph") {
-        const before = (startBlock.text || "").slice(0, crossSel.startOffset);
-        const after = (endBlock.text || "").slice(crossSel.endOffset);
-        let focusId = startBlock.id;
-        let focusOffset = crossSel.startOffset + lines[0].length;
-        doc.transact(() => {
-          const yStart = yBlocks.get(crossSel.startIdx);
-          const yText = yStart?.get("text") as Y.Text | undefined;
-          const delCount = crossSel.endIdx - crossSel.startIdx;
-          if (delCount > 0) yBlocks.delete(crossSel.startIdx + 1, delCount);
-          if (lines.length === 1) {
-            if (yText) {
-              yText.delete(0, yText.length);
-              yText.insert(0, before + lines[0] + after);
-            }
-          } else {
-            if (yText) {
-              yText.delete(0, yText.length);
-              yText.insert(0, before + lines[0]);
-            }
-            const extraMaps: Y.Map<unknown>[] = [];
-            for (let i = 1; i < lines.length; i++) {
-              const isLast = i === lines.length - 1;
-              const newId = `para-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${i}`;
-              const m = new Y.Map<unknown>();
-              m.set("id", newId);
-              m.set("type", "paragraph");
-              m.set("text", isLast ? lines[i] + after : lines[i]);
-              if (startBlock.align) m.set("align", startBlock.align);
-              if (startBlock.fontFamily) m.set("fontFamily", startBlock.fontFamily);
-              if (startBlock.sizePt) m.set("sizePt", startBlock.sizePt);
-              extraMaps.push(m);
-              if (isLast) {
-                focusId = newId;
-                focusOffset = lines[i].length;
-              }
-            }
-            yBlocks.insert(crossSel.startIdx + 1, extraMaps);
-          }
+        const root = canvasRef.current;
+        const startP = root?.querySelector<HTMLElement>(`[data-block-type="paragraph"] p[data-block-idx="${crossSel.startIdx}"]`) ?? null;
+        const endP = root?.querySelector<HTMLElement>(`[data-block-type="paragraph"] p[data-block-idx="${crossSel.endIdx}"]`) ?? null;
+        const startSlice = Number(startP?.getAttribute("data-slice-start") || "0") || 0;
+        const endSlice = Number(endP?.getAttribute("data-slice-start") || "0") || 0;
+
+        const targetFontFamily = startBlock.fontFamily || HWPX_SERIF_CSS;
+        const analysis = analyzeClipboardPaste({
+          html: effectiveHtml,
+          plainText: effectivePlain,
+          targetFontFamily,
+          fallbackSourceFontFamily,
         });
-        setIsCrossSelecting(false);
-        pendingCaretRef.current = { mode: "offset", blockId: focusId, offset: focusOffset };
-        setSelectedIdx(crossSel.startIdx + lines.length - 1);
+
+        const snapshot: NonNullable<typeof pendingHtmlPaste> = {
+          kind: "cross",
+          startIdx: crossSel.startIdx,
+          startOffset: crossSel.startOffset + startSlice,
+          endIdx: crossSel.endIdx,
+          endOffset: crossSel.endOffset + endSlice,
+          plainLines: analysis.plainLines,
+          richLines: analysis.richLines,
+        };
+
+        if (analysis.hasDifferentFont) {
+          if (htmlPastePref === "ask") {
+            setPendingHtmlPaste(snapshot);
+          } else {
+            executeParagraphPaste(snapshot, htmlPastePref);
+          }
+        } else {
+          executeParagraphPaste(snapshot, analysis.hasInlineFormatting ? "keep" : "text");
+        }
         return;
       }
     }
@@ -8153,10 +8600,12 @@ function HwpxEditorModalInner({
       return;
     }
 
-    const pEl = document.querySelector<HTMLElement>(`[data-block-id="${targetBlock.id}"] p`);
-    const fullText = targetBlock.text || "";
-    let selStart = fullText.length;
-    let selEnd = fullText.length;
+    const pEl =
+      (eventParagraphEl?.tagName === "P" ? eventParagraphEl : eventParagraphEl?.closest<HTMLElement>("p")) ??
+      document.querySelector<HTMLElement>(`[data-block-id="${targetBlock.id}"] p`);
+    const visLen = visibleParagraphLength(targetBlock.text || "");
+    let selStart = visLen;
+    let selEnd = visLen;
 
     const activeSel = window.getSelection();
     const activeRange =
@@ -8168,62 +8617,106 @@ function HwpxEditorModalInner({
 
     if (activeRange && pEl) {
       try {
+        const sliceOffset = Number(pEl.getAttribute("data-slice-start") || "0") || 0;
         const preStart = document.createRange();
         preStart.selectNodeContents(pEl);
         preStart.setEnd(activeRange.startContainer, activeRange.startOffset);
-        selStart = Math.min(fullText.length, preStart.toString().length);
+        selStart = Math.min(visLen, preStart.toString().length + sliceOffset);
 
         const preEnd = document.createRange();
         preEnd.selectNodeContents(pEl);
         preEnd.setEnd(activeRange.endContainer, activeRange.endOffset);
-        selEnd = Math.max(selStart, Math.min(fullText.length, preEnd.toString().length));
+        selEnd = Math.max(selStart, Math.min(visLen, preEnd.toString().length + sliceOffset));
       } catch {
-        selStart = fullText.length;
-        selEnd = fullText.length;
+        selStart = visLen;
+        selEnd = visLen;
       }
     }
 
-    const before = fullText.slice(0, selStart);
-    const after = fullText.slice(selEnd);
-    let focusId = targetBlock.id;
-    let focusOffset = selStart + lines[0].length;
+    const targetFontFamily = resolveInlineFontInParagraph(
+      pEl,
+      activeRange ? activeRange.startContainer : null,
+      targetBlock.fontFamily,
+    );
 
-    doc.transact(() => {
-      const yTarget = yBlocks.get(targetIdx);
-      const yText = yTarget?.get("text") as Y.Text | undefined;
-      if (lines.length === 1) {
-        if (yText) {
-          yText.delete(0, yText.length);
-          yText.insert(0, before + lines[0] + after);
-        }
-      } else {
-        if (yText) {
-          yText.delete(0, yText.length);
-          yText.insert(0, before + lines[0]);
-        }
-        const extraMaps: Y.Map<unknown>[] = [];
-        for (let i = 1; i < lines.length; i++) {
-          const isLast = i === lines.length - 1;
-          const newId = `para-${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${i}`;
-          const m = new Y.Map<unknown>();
-          m.set("id", newId);
-          m.set("type", "paragraph");
-          m.set("text", isLast ? lines[i] + after : lines[i]);
-          if (targetBlock.align) m.set("align", targetBlock.align);
-          if (targetBlock.fontFamily) m.set("fontFamily", targetBlock.fontFamily);
-          if (targetBlock.sizePt) m.set("sizePt", targetBlock.sizePt);
-          extraMaps.push(m);
-          if (isLast) {
-            focusId = newId;
-            focusOffset = lines[i].length;
-          }
-        }
-        yBlocks.insert(targetIdx + 1, extraMaps);
-      }
+    const analysis = analyzeClipboardPaste({
+      html: effectiveHtml,
+      plainText: effectivePlain,
+      targetFontFamily,
+      fallbackSourceFontFamily,
     });
 
-    pendingCaretRef.current = { mode: "offset", blockId: focusId, offset: focusOffset };
-    setSelectedIdx(targetIdx + lines.length - 1);
+    const snapshot: NonNullable<typeof pendingHtmlPaste> = {
+      kind: "single",
+      targetIdx,
+      selStart,
+      selEnd,
+      plainLines: analysis.plainLines,
+      richLines: analysis.richLines,
+    };
+
+    if (analysis.hasDifferentFont) {
+      if (htmlPastePref === "ask") {
+        setPendingHtmlPaste(snapshot);
+      } else {
+        executeParagraphPaste(snapshot, htmlPastePref);
+      }
+    } else {
+      executeParagraphPaste(snapshot, analysis.hasInlineFormatting ? "keep" : "text");
+    }
+  };
+
+  const handleParagraphPasteEvent = (e: React.ClipboardEvent<HTMLElement>, blockIdx: number) => {
+    const cd = e.clipboardData;
+    if (!cd) return;
+    const plainText = cd.getData("text/plain") || "";
+    const htmlText = cd.getData("text/html") || "";
+    if (!plainText && !htmlText && cd.files && cd.files.length > 0) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    processPasteWithFontCheck(plainText, htmlText, blockIdx, e.currentTarget);
+  };
+
+  const handlePaste = async (explicitBlockIdx?: number) => {
+    let pasteText = "";
+    let pasteHtml = "";
+    try {
+      if (navigator.clipboard?.read) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          if (!pasteHtml && item.types.includes("text/html")) {
+            const blob = await item.getType("text/html");
+            pasteHtml = await blob.text();
+          }
+          if (!pasteText && item.types.includes("text/plain")) {
+            const blob = await item.getType("text/plain");
+            pasteText = await blob.text();
+          }
+        }
+      }
+    } catch {
+      // clipboard.read() 미지원 또는 권한 제한 시 readText()로 폴백
+    }
+
+    if (!pasteText) {
+      try {
+        const clip = await navigator.clipboard?.readText();
+        if (clip) pasteText = clip;
+      } catch {
+        // 클립보드 읽기 권한이 거부된 경우 내부 버퍼 폴백 사용
+      }
+    }
+
+    if (!pasteText && !pasteHtml) {
+      pasteText = copiedTextBufferRef.current;
+      if (copiedRichBufferRef.current && copiedRichBufferRef.current.plainText === pasteText) {
+        pasteHtml = copiedRichBufferRef.current.htmlText;
+      }
+    }
+
+    processPasteWithFontCheck(pasteText, pasteHtml, explicitBlockIdx, null);
   };
 
   // 실행 취소 / 다시 실행 (Yjs UndoManager 연동)
@@ -8277,6 +8770,7 @@ function HwpxEditorModalInner({
     if (!root) return;
     const ps = Array.from(root.querySelectorAll<HTMLElement>('[data-block-type="paragraph"] p'));
     if (ps.length === 0) return;
+    root.focus({ preventScroll: true });
     const firstP = ps[0];
     const lastP = ps[ps.length - 1];
     const range = document.createRange();
@@ -8299,7 +8793,30 @@ function HwpxEditorModalInner({
   }, [isCrossSelecting]);
 
   const handleSelectAll = () => {
-    if (!canvasRef.current) return;
+    const root = canvasRef.current;
+    if (!root) return;
+    const bodyBlocks = blocks.filter((b) => !isNoteBlock(b));
+    // 본문에 문단 1개만 있는 경우에는 개별 문단의 기본 contentEditable="true"를 그대로 유지한 채 선택한다.
+    if (bodyBlocks.length === 1 && bodyBlocks[0].type === "paragraph") {
+      const onlyP = root.querySelector<HTMLElement>('[data-block-type="paragraph"] p');
+      if (onlyP) {
+        selectAllActiveRef.current = false;
+        pendingSelectAllRef.current = false;
+        if (isCrossSelecting) setIsCrossSelecting(false);
+        onlyP.setAttribute("contenteditable", "true");
+        onlyP.focus({ preventScroll: true });
+        const range = document.createRange();
+        range.selectNodeContents(onlyP);
+        const sel = window.getSelection();
+        if (sel) {
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+        return;
+      }
+    }
+
+    selectAllActiveRef.current = true;
     pendingSelectAllRef.current = true;
     if (isCrossSelecting) {
       applySelectAllRange();
@@ -8982,6 +9499,25 @@ function HwpxEditorModalInner({
     }
   };
 
+  const deleteSelected = () => {
+    if (tableCellSelection) {
+      const rMin = Math.min(tableCellSelection.startRow, tableCellSelection.endRow);
+      const rMax = Math.max(tableCellSelection.startRow, tableCellSelection.endRow);
+      const cMin = Math.min(tableCellSelection.startCol, tableCellSelection.endCol);
+      const cMax = Math.max(tableCellSelection.startCol, tableCellSelection.endCol);
+      if (rMax > rMin || cMax > cMin) {
+        setDeleteTableCellsPrompt({ ...tableCellSelection });
+        return;
+      }
+      executeTableCellDelete(tableCellSelection, true);
+      return;
+    }
+    if (deleteCrossOrAllSelection("")) return;
+    restoreSelection();
+    document.execCommand("delete");
+    triggerActiveBlockInput();
+  };
+
   // 부분 색상 적용 (선택 영역이 있으면 부분 적용, 없으면 문단 전체 적용)
   const applyTextColor = (colorValue: string) => {
     if (isTableCellEditing) { updateActiveTableCellsStyle({ color: colorValue }); return; }
@@ -9439,14 +9975,26 @@ function HwpxEditorModalInner({
             <div className="flex items-center gap-2 shrink-0">
               <EditorAvatars editors={roomEditors} />
 
-              {/* 댓글 버튼 */}
+              {/* 채팅 버튼 */}
               <button
                 type="button"
-                onClick={() => showToast("동시 편집자 댓글 및 의견 기능이 활성화되어 있습니다.")}
-                className="p-1.5 rounded hover:bg-neutral-100 text-neutral-600 transition cursor-pointer"
-                title="댓글"
+                data-hwpx-chat-toggle="true"
+                aria-expanded={showChatSidebar}
+                onClick={() => setShowChatSidebar((prev) => !prev)}
+                className={`relative px-2.5 py-1 rounded text-xs font-semibold border transition cursor-pointer flex items-center gap-1.5 ${
+                  showChatSidebar
+                    ? "bg-blue-50 border-[#0066cc] text-[#0066cc]"
+                    : "border-neutral-300 hover:bg-neutral-50 text-neutral-700"
+                }`}
+                title={showChatSidebar ? "채팅 창 닫기" : "채팅 창 열기"}
               >
-                <CommentIcon className="w-4 h-4" />
+                <ChatBubbleHeaderIcon className="w-3.5 h-3.5" />
+                <span>채팅</span>
+                {!showChatSidebar && chatUnreadCount > 0 && (
+                  <span className="ml-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[#0066cc] text-white text-[10px] font-bold flex items-center justify-center leading-none">
+                    {chatUnreadCount > 99 ? "99+" : chatUnreadCount}
+                  </span>
+                )}
               </button>
 
               {/* 단축키 (K) */}
@@ -11335,6 +11883,24 @@ function HwpxEditorModalInner({
                           </div>
                         )}
                       </div>
+
+                      <div className="my-1 border-t border-neutral-200" />
+
+                      <button
+                        type="button"
+                        onMouseEnter={() => setHoverSubmenu(null)}
+                        onClick={() => {
+                          setOpenDropdown(null);
+                          setHoverSubmenu(null);
+                          setShowPreferencesModal(true);
+                        }}
+                        className="w-full flex items-center justify-between px-3 py-1.5 hover:bg-neutral-100 text-left cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <span className="w-4" />
+                          <span>환경 설정...</span>
+                        </span>
+                      </button>
                     </div>
                   )}
                 </div>
@@ -13965,8 +14531,23 @@ function HwpxEditorModalInner({
                     <button
                       type="button"
                       onClick={() => {
+                        const bIdx = contextMenu.blockIdx;
+                        const blk = blocks[bIdx];
                         setContextMenu(null);
-                        showToast(`${currentPageNum}쪽 ${contextMenu.blockIdx + 1}번째 문단 위치를 공유했습니다.`);
+                        if (blk) {
+                          const preview =
+                            blk.type === "paragraph"
+                              ? stripHtmlTags(blk.text || "").trim().slice(0, 36)
+                              : `[${blk.type}]`;
+                          setPendingLocationShare({
+                            nonce: `${Date.now()}`,
+                            pageNum: currentPageNum,
+                            blockIdx: bIdx,
+                            blockId: blk.id,
+                            preview: preview || `${bIdx + 1}번째 문단`,
+                          });
+                        }
+                        setShowChatSidebar(true);
                       }}
                       className="w-full px-3 py-1.5 flex items-center justify-between hover:bg-neutral-100 text-neutral-800 cursor-pointer text-left"
                     >
@@ -15830,12 +16411,31 @@ function HwpxEditorModalInner({
           >
             <div
               ref={canvasRef}
-              contentEditable={isCrossSelecting}
+              contentEditable={isCrossSelecting ? true : undefined}
               suppressContentEditableWarning={true}
               role="textbox"
               aria-multiline="true"
               onBeforeInput={(e) => {
-                if (isCrossSelecting) e.preventDefault();
+                if (!isCrossSelecting) return;
+                const nativeEv = e.nativeEvent as InputEvent;
+                const inputType = nativeEv.inputType || "";
+                e.preventDefault();
+                if (inputType === "deleteContentBackward" || inputType === "deleteContentForward" || inputType === "deleteByCut") {
+                  deleteCrossOrAllSelection("");
+                } else if (inputType === "insertText" && e.data && !nativeEv.isComposing) {
+                  deleteCrossOrAllSelection(e.data, true);
+                }
+              }}
+              onCompositionStartCapture={() => {
+                if (isCrossSelecting) {
+                  deleteCrossOrAllSelection("", true);
+                }
+              }}
+              onPaste={(e) => {
+                if (isCrossSelecting) {
+                  selectAllActiveRef.current = false;
+                  handleParagraphPasteEvent(e, selectedIdx);
+                }
               }}
               onInputCapture={scheduleCursorSync}
               onKeyUpCapture={scheduleCursorSync}
@@ -15849,6 +16449,7 @@ function HwpxEditorModalInner({
               }}
               onMouseDown={(e) => {
                 if (e.button !== 0 || pendingDrawShape) return;
+                selectAllActiveRef.current = false;
                 const target = e.target as HTMLElement | null;
                 if (!target) return;
                 if (target.closest("button, input, textarea, select, [data-drag-handle]")) return;
@@ -15894,12 +16495,19 @@ function HwpxEditorModalInner({
                   data-page-idx={pageIdx}
                   onClick={(e) => {
                     if (justFinishedCrossDragRef.current || Date.now() - lastPointerActionAtRef.current < 250) return;
-                    if (e.target === e.currentTarget && pageIndices.length > 0) {
+                    const clickedEl = e.target as HTMLElement | null;
+                    if (
+                      clickedEl &&
+                      !clickedEl.closest("[data-block-id], [data-note-row], button, input, textarea, select, a") &&
+                      pageIndices.length > 0
+                    ) {
                       const lastIdx = pageIndices[pageIndices.length - 1].idx;
                       const lastBlock = blocks[lastIdx];
                       if (lastBlock?.type === "paragraph") {
+                        const visLen = visibleParagraphLength(lastBlock.text || "");
                         setSelectedIdx(lastIdx);
-                        pendingCaretRef.current = { mode: "offset", blockId: lastBlock.id, offset: lastBlock.text.length };
+                        pendingCaretRef.current = { mode: "offset", blockId: lastBlock.id, offset: visLen };
+                        focusParagraphImmediately(lastBlock.id, visLen);
                       } else {
                         setSelectedIdx(-1);
                       }
@@ -16165,6 +16773,7 @@ function HwpxEditorModalInner({
                                     onNavigatePrev={(clientX) => navigateToPrevParagraph(idx, clientX)}
                                     onNavigateNext={(clientX) => navigateToNextParagraph(idx, clientX)}
                                     onIndent={(inc) => handleIndent(inc)}
+                                    onPaste={(e) => handleParagraphPasteEvent(e, idx)}
                                     onDragStart={() => setDraggedBlock(idx)}
                                     onDragEnd={() => {
                                       setDraggedBlock(null);
@@ -18078,7 +18687,18 @@ function HwpxEditorModalInner({
             </div>
           </div>
         </main>
-        <div id="hwpx-remote-slot" className="pointer-events-none absolute top-6 right-6 z-40" />
+        <HwpxChatSidebar
+          isOpen={showChatSidebar}
+          onClose={() => setShowChatSidebar(false)}
+          fileName={docTitle || file.name}
+          pendingLocationShare={pendingLocationShare}
+          onConsumeLocationShare={consumeLocationShare}
+          onUnreadCountChange={setChatUnreadCount}
+        />
+        <div
+          id="hwpx-remote-slot"
+          className={`pointer-events-none absolute top-6 ${showChatSidebar ? "right-[406px]" : "right-6"} z-40 transition-all`}
+        />
         {ribbonPopup?.kind === "search" && (
           <div
             data-ribbon-popup="search"
@@ -19054,6 +19674,46 @@ function HwpxEditorModalInner({
             });
             showToast(fixed > 0 ? `맞춤법 교정 ${fixed}건 적용 완료` : "교정할 맞춤법 오류가 없습니다.");
           }}
+        />
+        <HtmlPasteModal
+          isOpen={pendingHtmlPaste !== null}
+          onConfirm={(mode, setAsDefault) => {
+            if (setAsDefault) {
+              setHtmlPastePref(mode);
+              saveHtmlPastePref(mode);
+            }
+            const snap = pendingHtmlPaste;
+            setPendingHtmlPaste(null);
+            if (snap) {
+              executeParagraphPaste(snap, mode);
+            }
+          }}
+          onClose={() => {
+            const snap = pendingHtmlPaste;
+            setPendingHtmlPaste(null);
+            if (snap && snap.kind === "single") {
+              const blk = blocks[snap.targetIdx];
+              if (blk && blk.type === "paragraph") {
+                const pEl = document.querySelector<HTMLElement>(`[data-block-id="${blk.id}"] p`);
+                if (pEl) {
+                  const sliceOff = Number(pEl.getAttribute("data-slice-start") || "0") || 0;
+                  pEl.focus({ preventScroll: true });
+                  setCaretOffset(pEl, Math.max(0, snap.selEnd - sliceOff));
+                }
+              }
+            }
+          }}
+        />
+        <HwpxPreferencesModal
+          isOpen={showPreferencesModal}
+          initialTab="code"
+          htmlPastePref={htmlPastePref}
+          onSave={(nextPref) => {
+            setHtmlPastePref(nextPref);
+            saveHtmlPastePref(nextPref);
+            showToast("환경 설정이 저장되었습니다.");
+          }}
+          onClose={() => setShowPreferencesModal(false)}
         />
         {/* 새 번호로 시작 모달 */}
         {showNewPageNumModal && (

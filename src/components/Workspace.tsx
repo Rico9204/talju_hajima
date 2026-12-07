@@ -469,8 +469,34 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [project.id, currentMember?.id]);
 
-  async function startQuickEdit(f: WorkspaceFile, mode: CollabMode, pinVersion?: FileVersion) {
+  // 편집기를 오버레이 대신 새 브라우저 탭으로 연다. 새 탭은 /workspace/폴더/파일?edit=1&tab=1 로 열려
+  // 그 파일의 편집기를 바로 띄우고, 편집기를 닫으면 탭도 닫힌다(leaveStandaloneTab).
+  function editorTabUrl(fileId: number, folderId: number | null) {
+    return `/workspace/${folderId ?? "none"}/${fileId}?edit=1&tab=1&project=${encodeURIComponent(project.id)}`;
+  }
+
+  // preOpened: 클릭 직후 미리 열어 둔 빈 탭(파일 생성처럼 await 뒤에 열면 팝업 차단에 걸리므로). 열기에 실패하면 false.
+  function openEditorInNewTab(fileId: number, folderId: number | null, preOpened?: Window | null): boolean {
+    const url = editorTabUrl(fileId, folderId);
+    if (preOpened && !preOpened.closed) {
+      preOpened.location.href = url;
+      return true;
+    }
+    return window.open(url, "_blank") !== null;
+  }
+
+  // 새 탭으로 열린 편집 화면(?tab=1)에서 편집기를 닫으면 탭을 닫는다. 스크립트로 못 닫는 경우엔 워크스페이스로 돌아간다.
+  function leaveStandaloneTab() {
+    if (!new URLSearchParams(window.location.search).has("tab")) return;
+    window.close();
+    setTimeout(() => {
+      if (!window.closed) navigate(`/workspace?project=${encodeURIComponent(project.id)}`, { replace: true });
+    }, 150);
+  }
+
+  async function startQuickEdit(f: WorkspaceFile, mode: CollabMode, pinVersion?: FileVersion, inline = false) {
     setEditError("");
+    if (mode === "main" && !inline && openEditorInNewTab(f.id, f.folderId)) return;
     try {
       const room = mode === "pin"
         ? pinVersion?.id
@@ -544,6 +570,8 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
 
     setDocBusy(true);
     setEditError("");
+    // 파일을 올린 뒤(await) 탭을 열면 팝업 차단에 걸리므로, 클릭 직후 빈 탭을 먼저 열어 둔다.
+    let preTab: Window | null = !meta.isOffice || officeEnabled ? window.open("about:blank", "_blank") : null;
     try {
       if (meta.isOffice) {
         const bytes = createEmptyOfficeBytes(newItem.kind as OfficeFileKind);
@@ -558,7 +586,8 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
         setSelected(result.fileId);
         setDetailTab("versions");
         if (officeEnabled) {
-          setOfficeEditingFile({ id: result.fileId, name: finalName });
+          if (openEditorInNewTab(result.fileId, currentFolderId, preTab)) preTab = null;
+          else setOfficeEditingFile({ id: result.fileId, name: finalName });
         }
       } else if (newItem.kind === "hwpx") {
         const { mime, label, newBytes } = COLLAB_FILE.hwpx;
@@ -573,7 +602,8 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
         cancelCreation();
         setSelected(result.fileId);
         setDetailTab("versions");
-        setHwpxEditing({ fileId: result.fileId, room: result.versionId, mode: "main", bytes: new Uint8Array(bytes) });
+        if (openEditorInNewTab(result.fileId, currentFolderId, preTab)) preTab = null;
+        else setHwpxEditing({ fileId: result.fileId, room: result.versionId, mode: "main", bytes: new Uint8Array(bytes) });
       } else {
         const kind = newItem.kind as "doc" | "slides";
         const { mime, label, newBytes } = COLLAB_FILE[kind];
@@ -588,11 +618,13 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
         cancelCreation();
         setSelected(result.fileId);
         setDetailTab("versions");
-        setDocEditing({ kind, fileId: result.fileId, room: result.versionId, mode: "main", bytes });
+        if (openEditorInNewTab(result.fileId, currentFolderId, preTab)) preTab = null;
+        else setDocEditing({ kind, fileId: result.fileId, room: result.versionId, mode: "main", bytes });
       }
     } catch (e) {
       setEditError(e instanceof Error ? e.message : (e as { message?: string })?.message ?? `${meta.label}를 만들지 못했습니다.`);
     } finally {
+      if (preTab && !preTab.closed) preTab.close();
       setDocBusy(false);
     }
   }
@@ -958,7 +990,7 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
 
     const collabKind = collabKindOf(target.name);
     if (collabKind || isHwpxName(target.name) || isCodeFile(target.name)) {
-      void startQuickEdit(target, "main");
+      void startQuickEdit(target, "main", undefined, true);
     } else if (isOfficeEditable(target.name)) {
       if (officeEnabled) {
         setOfficeEditingFile({ id: target.id, name: target.name });
@@ -1953,7 +1985,7 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
                     if (collabKind || isHwpxName(f.name) || isCodeFile(f.name)) void startQuickEdit(f, "main");
                     else if (isOfficeEditable(f.name)) {
                       if (officeEnabled) {
-                        setOfficeEditingFile({ id: f.id, name: f.name });
+                        if (!openEditorInNewTab(f.id, f.folderId)) setOfficeEditingFile({ id: f.id, name: f.name });
                       } else {
                         setSelected(f.id);
                         setDetailTab("versions");
@@ -2567,7 +2599,7 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
                     onClick={() => {
                       setContextMenu(null);
                       if (officeEnabled) {
-                        setOfficeEditingFile({ id: file.id, name: file.name });
+                        if (!openEditorInNewTab(file.id, file.folderId)) setOfficeEditingFile({ id: file.id, name: file.name });
                       } else {
                         setSelected(file.id);
                         setDetailTab("versions");
@@ -2684,7 +2716,7 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
           readOnly={locked}
           presence={presenceRef.current}
           editors={editors}
-          onClose={() => setOfficeEditingFile(null)}
+          onClose={() => { setOfficeEditingFile(null); leaveStandaloneTab(); }}
         />
       )}
       {editing && presenceRef.current && editFile && (
@@ -2698,7 +2730,7 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
           presence={presenceRef.current}
           editors={editors}
           save={(text, base, auto) => saveQuickEdit(editFile, editing.room, text, base, auto)}
-          onClose={() => setEditing(null)}
+          onClose={() => { setEditing(null); leaveStandaloneTab(); }}
         />
       )}
       {docEditing && presenceRef.current && editFile && (
@@ -2717,7 +2749,7 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
                 editors={editors}
                 save={(bytes, text, base, auto) => saveCollabFile(docEditing.kind, editFile, bytes, text, base, auto)}
                 images={collabImages(docEditing.kind, editFile)}
-                onClose={() => setDocEditing(null)}
+                onClose={() => { setDocEditing(null); leaveStandaloneTab(); }}
               />
             );
           })()}
@@ -2735,7 +2767,7 @@ export default function Workspace({ focusFile }: { focusFile?: WorkspaceFocus | 
             presence={presenceRef.current}
             editors={editors}
             save={(bytes, text, base, auto) => saveHwpxCollab(editFile, bytes, text, base, auto)}
-            onClose={() => setHwpxEditing(null)}
+            onClose={() => { setHwpxEditing(null); leaveStandaloneTab(); }}
           />
         </Suspense>
       )}
