@@ -328,15 +328,18 @@ export default function WbsTimelineView({
               const { item } = row;
               const hasSub = item.subItems.length > 0;
               const subOpen = !!expandedSubTasks[`${row.group.id}:${item.task.id}`];
+              const isOverdue = item.task.status !== "done" && item.daysRemaining !== null && item.daysRemaining < 0;
               return (
                 <div
                   key={`l-task-${row.group.id}-${item.task.id}`}
                   onClick={() => onSelectTask(item.task.id)}
-                  className="grid items-center text-xs cursor-pointer transition-colors hover:bg-[var(--muted)]"
+                  className="grid items-center text-xs cursor-pointer transition-colors hover:brightness-97"
                   style={{
                     gridTemplateColumns: "56px minmax(150px, 1fr) 76px 56px 56px 46px 80px",
                     height: `${ROW_HEIGHT}px`,
                     borderBottom: "1px solid var(--border)",
+                    background: isOverdue ? "rgba(239, 68, 68, 0.1)" : undefined,
+                    boxShadow: isOverdue ? "inset 3px 0 0 #dc2626" : undefined,
                   }}
                 >
                   <div
@@ -458,13 +461,21 @@ export default function WbsTimelineView({
                     ? computeBarMetrics(row.item.startDate, row.item.dueDate, days)
                     : null;
 
+              const isTaskOverdue =
+                row.kind === "task" &&
+                row.item.task.status !== "done" &&
+                row.item.daysRemaining !== null &&
+                row.item.daysRemaining < 0;
+
               const barColor =
                 row.kind === "group"
                   ? `${row.group.color}55`
                   : row.kind === "task"
                     ? row.item.task.status === "done"
                       ? "#9aaab8"
-                      : row.group.color
+                      : isTaskOverdue
+                        ? "#dc2626"
+                        : row.group.color
                     : "transparent";
 
               return (
@@ -474,7 +485,12 @@ export default function WbsTimelineView({
                   style={{
                     height: `${ROW_HEIGHT}px`,
                     borderBottom: "1px solid var(--border)",
-                    background: row.kind === "group" ? "rgba(15, 18, 53, 0.025)" : "transparent",
+                    background:
+                      row.kind === "group"
+                        ? "rgba(15, 18, 53, 0.025)"
+                        : isTaskOverdue
+                          ? "rgba(239, 68, 68, 0.09)"
+                          : "transparent",
                   }}
                 >
                   {/* Background Day Cells */}

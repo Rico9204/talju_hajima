@@ -49,6 +49,12 @@ const GROUP_SELECTOR_META: Record<WbsGroupBy, { title: string; emptyText: string
   assignee: { title: "담당자 선택", emptyText: "배정된 담당자가 없습니다.", badgePrefix: "" },
 };
 const COMPACT_CARD_WIDTH = 216;
+// 가지는 위에서부터 뻗는다: 부모와 첫 자식이 같은 높이(가로 직선)이고, 나머지 자식은 줄기를 타고 아래로 꺾인다.
+// 아래 값은 각 줄의 위쪽에서 가로선까지의 거리(px). 서로 맞물려 있어 하나를 바꾸면 나머지도 함께 바꿔야 한다.
+const NODE_LINE = 38; // 뿌리·묶음·상태 줄
+const CARD_LINE = 28; // 상태 줄 안의 과제 카드 줄 (= NODE_LINE - 상태 줄 위 여백 10)
+const CHECK_LINE = 22; // 펼친 과제의 체크리스트(진행 중·완료) 줄 (= CARD_LINE - 과제 줄 위 여백 6)
+const SUB_LINE = 18; // 체크리스트 항목 줄
 const EXPANDED_CARD_WIDTH = 276;
 const STATUS_COL_STEP = 240; // Horizontal offset per active status stage (예정 -> 진행 중 -> 검토 중 -> 완료)
 const FIRST_LANE_LINE_W = 32;
@@ -457,7 +463,10 @@ export default function WbsTreeView({
   const rootDropdownNeed = rootListOpen ? Math.min(300, (filterOptions.length + 1) * 38 + 64) : 0;
   const hasAbsoluteRightTree = !isDirectFromRoot && selectedGroup !== null && selectedLanes.length > 0;
   const totalSelectedCards = selectedLanes.reduce((sum, lane) => sum + lane.items.length, 0);
-  const selectedHalfHeight = totalSelectedCards * 26 + (expandedTaskId !== null ? 130 : 24);
+  // 펼친 묶음의 오른쪽 가지는 그 묶음 줄에서 아래로 자란다. 아래 묶음들이 차지하는 높이를 넘는 만큼만 여백을 더한다.
+  const selectedTreeHeight = totalSelectedCards * 70 + selectedLanes.length * 20 + (expandedTaskId !== null ? 240 : 0);
+  const selectedIndex = groups.findIndex((g) => g.id === selectedGroupId);
+  const heightBelowSelected = (groups.length - Math.max(0, selectedIndex)) * 78;
 
   const expandedItemHasChecklist = useMemo(
     () => expandedTaskId !== null && allUniqueItems.some((it) => it.task.id === expandedTaskId && it.subItems.length > 0),
@@ -465,7 +474,7 @@ export default function WbsTreeView({
   );
 
   const checklistRightRoom = expandedItemHasChecklist ? 400 : 0;
-  const canvasPaddingTop = hasAbsoluteRightTree ? Math.max(40, selectedHalfHeight) : 28;
+  const canvasPaddingTop = 28;
   const canvasPaddingRight = hasAbsoluteRightTree
     ? 36 + FIRST_LANE_LINE_W + (selectedLanes.length - 1) * STATUS_COL_STEP + (expandedTaskId !== null ? EXPANDED_CARD_WIDTH : COMPACT_CARD_WIDTH) + 64 + checklistRightRoom
     : 40 + checklistRightRoom;
@@ -474,7 +483,7 @@ export default function WbsTreeView({
     rootDropdownNeed,
     branchAddOpen ? 290 : selectedGroup && onAddTask ? 68 : 0,
     checklistAddOpen ? 160 : 0,
-    hasAbsoluteRightTree ? selectedHalfHeight + 36 : 0
+    hasAbsoluteRightTree ? selectedTreeHeight - heightBelowSelected + 36 : 0
   );
 
   function centerElement(el: HTMLElement | null) {
@@ -584,7 +593,7 @@ export default function WbsTreeView({
             <div
               key={lane.status}
               data-drop-status={lane.status}
-              className="relative flex items-center py-2.5 rounded-xl transition-all"
+              className="relative flex items-start py-2.5 rounded-xl transition-all"
               style={{
                 outline:
                   wbsDragging && wbsHoverStatus === lane.status && wbsDragging.fromStatus !== lane.status
@@ -596,22 +605,22 @@ export default function WbsTreeView({
               {!isOnlyLane && !isFirstLane && (
                 <div
                   aria-hidden="true"
-                  className="absolute left-0 top-0 h-1/2 w-[2px]"
-                  style={{ background: spineColor }}
+                  className="absolute left-0 top-0 w-[2px]"
+                  style={{ height: NODE_LINE + 2, background: spineColor }}
                 />
               )}
               {!isOnlyLane && !isLastLane && (
                 <div
                   aria-hidden="true"
-                  className="absolute left-0 top-1/2 bottom-0 w-[2px]"
-                  style={{ background: spineColor }}
+                  className="absolute left-0 bottom-0 w-[2px]"
+                  style={{ top: NODE_LINE, background: spineColor }}
                 />
               )}
 
               {/* Horizontal Branch Reaching Across to This Status's Column Offset (WBS2) */}
               <div
                 className="relative shrink-0 flex items-center"
-                style={{ width: `${horizontalReach}px` }}
+                style={{ width: `${horizontalReach}px`, marginTop: CARD_LINE }}
               >
                 <div
                   aria-hidden="true"
@@ -636,6 +645,7 @@ export default function WbsTreeView({
                   const isLastDetail = itemIdx === lane.items.length - 1;
                   const isSingleDetail = lane.items.length === 1;
                   const isExpanded = expandedTaskId === item.task.id;
+                  const isOverdue = item.task.status !== "done" && item.daysRemaining !== null && item.daysRemaining < 0;
 
                   return (
                     <div
@@ -649,23 +659,23 @@ export default function WbsTreeView({
                       {!isSingleDetail && !isFirstDetail && (
                         <div
                           aria-hidden="true"
-                          className="absolute left-0 top-0 h-1/2 w-[2px]"
-                          style={{ background: lane.color }}
+                          className="absolute left-0 top-0 w-[2px]"
+                          style={{ height: CARD_LINE + 2, background: lane.color }}
                         />
                       )}
                       {!isSingleDetail && !isLastDetail && (
                         <div
                           aria-hidden="true"
-                          className="absolute left-0 top-1/2 bottom-0 w-[2px]"
-                          style={{ background: lane.color }}
+                          className="absolute left-0 bottom-0 w-[2px]"
+                          style={{ top: CARD_LINE, background: lane.color }}
                         />
                       )}
 
                       {/* Sub-Fork Horizontal Stub (exact 50% center) */}
                       <div
                         aria-hidden="true"
-                        className="absolute left-0 top-1/2 -translate-y-1/2 w-6 h-[2px]"
-                        style={{ background: lane.color }}
+                        className="absolute left-0 w-6 h-[2px]"
+                        style={{ top: CARD_LINE, background: lane.color }}
                       />
 
                       {/* Compact by Default -> Expands to Full Detail on Click (Long-press to drag status) */}
@@ -679,48 +689,78 @@ export default function WbsTreeView({
                           }}
                           aria-expanded={false}
                           title={canMoveStatus ? "클릭: 상세 펼치기 · 꾹 눌러 드래그: 상태 이동" : "클릭하여 상세 펼치기"}
-                          className="text-left px-3 py-2 border transition-all cursor-pointer flex items-center justify-between gap-2 hover:brightness-98 select-none"
+                          className="text-left px-3 py-2 border transition-all cursor-pointer flex flex-col gap-1.5 hover:brightness-98 select-none"
                           style={{
                             width: `${COMPACT_CARD_WIDTH}px`,
-                            background: "var(--surface-opaque)",
-                            borderColor: "var(--border)",
-                            borderLeft: `3.5px solid ${lane.color}`,
+                            background: isOverdue
+                              ? "color-mix(in srgb, #ef4444 10%, var(--surface-opaque))"
+                              : "var(--surface-opaque)",
+                            borderColor: isOverdue ? "#ef4444" : "var(--border)",
+                            borderLeft: `3.5px solid ${isOverdue ? "#dc2626" : lane.color}`,
                             borderRadius: "9px",
-                            boxShadow: "0 2px 6px rgba(15, 18, 53, 0.07)",
+                            boxShadow: isOverdue
+                              ? "0 2px 8px rgba(220, 38, 38, 0.16)"
+                              : "0 2px 6px rgba(15, 18, 53, 0.07)",
                             opacity: wbsDragging?.taskId === item.task.id ? 0.35 : 1,
                           }}
                         >
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <span
-                              className="text-[10.5px] font-700 shrink-0"
-                              style={{ color: lane.color, fontFamily: "var(--font-jetbrains)" }}
-                            >
-                              {item.wbsNumber}
-                            </span>
-                            <span
-                              className={`text-xs font-600 truncate ${item.task.status === "done" ? "line-through opacity-65" : ""}`}
-                            >
-                              {item.task.title}
-                            </span>
+                          <div className="flex items-center justify-between gap-2 w-full">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="text-[10.5px] font-700 shrink-0"
+                                style={{ color: isOverdue ? "#dc2626" : lane.color, fontFamily: "var(--font-jetbrains)" }}
+                              >
+                                {item.wbsNumber}
+                              </span>
+                              <span
+                                className={`text-xs font-600 truncate ${item.task.status === "done" ? "line-through opacity-65" : ""}`}
+                              >
+                                {item.task.title}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <span
+                                className="text-[10px] font-700 px-1.5 py-0.5 rounded"
+                                style={{
+                                  background: isOverdue ? "rgba(220, 38, 38, 0.16)" : "var(--muted)",
+                                  color: isOverdue ? "#991b1b" : "var(--muted-foreground)",
+                                  fontFamily: "var(--font-jetbrains)",
+                                }}
+                              >
+                                {item.dueDate ? `~${formatShortDate(item.dueDate)}` : "미정"}
+                              </span>
+                              <span className="text-[11px] font-800" style={{ color: "var(--muted-foreground)" }}>
+                                +
+                              </span>
+                            </div>
                           </div>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <span
-                              className="text-[10px] font-600 px-1.5 py-0.5 rounded"
-                              style={{
-                                background: "var(--muted)",
-                                color: "var(--muted-foreground)",
-                                fontFamily: "var(--font-jetbrains)",
-                              }}
-                            >
-                              {item.dueDate ? `~${formatShortDate(item.dueDate)}` : "미정"}
-                            </span>
-                            <span className="text-[11px] font-800" style={{ color: "var(--muted-foreground)" }}>
-                              +
-                            </span>
+
+                          {/* Assignees directly visible beneath title/date */}
+                          <div className="flex items-center gap-1 flex-wrap">
+                            {item.assignees.length > 0 ? (
+                              item.assignees.map((a) => (
+                                <span
+                                  key={a.id}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-600"
+                                  style={{
+                                    background: `${a.color}1c`,
+                                    color: "var(--foreground)",
+                                    border: `1px solid ${a.color}44`,
+                                  }}
+                                >
+                                  <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: a.color }} />
+                                  {a.name}
+                                </span>
+                              ))
+                            ) : (
+                              <span className="text-[10px]" style={{ color: "var(--muted-foreground)" }}>
+                                담당자 미지정
+                              </span>
+                            )}
                           </div>
                         </button>
                       ) : (
-                        <div className="relative flex items-center">
+                        <div className="relative flex items-start">
                           <div className="relative">
                             <div
                               onPointerDown={(e) => {
@@ -730,12 +770,16 @@ export default function WbsTreeView({
                               className="p-3 border transition-all flex flex-col gap-2 select-none"
                               style={{
                                 width: `${EXPANDED_CARD_WIDTH}px`,
-                                background: "var(--surface-opaque)",
-                                borderColor: lane.color,
+                                background: isOverdue
+                                  ? "color-mix(in srgb, #ef4444 9%, var(--surface-opaque))"
+                                  : "var(--surface-opaque)",
+                                borderColor: isOverdue ? "#dc2626" : lane.color,
                                 borderWidth: "2px",
-                                borderLeft: `4px solid ${lane.color}`,
+                                borderLeft: `4px solid ${isOverdue ? "#dc2626" : lane.color}`,
                                 borderRadius: "10px",
-                                boxShadow: `0 10px 26px ${lane.color}36`,
+                                boxShadow: isOverdue
+                                  ? "0 10px 26px rgba(220, 38, 38, 0.24)"
+                                  : `0 10px 26px ${lane.color}36`,
                                 opacity: wbsDragging?.taskId === item.task.id ? 0.35 : 1,
                                 animation: "fadeSlideIn 0.14s ease-out",
                               }}
@@ -956,9 +1000,9 @@ export default function WbsTreeView({
                               { key: "done", label: "완료", color: "#5b9a74", bg: "rgba(91, 154, 116, 0.16)", list: doneSubs },
                             ];
                             return (
-                              <div className="flex items-center shrink-0">
+                              <div className="flex items-start shrink-0">
                                 {/* Horizontal Stem from Expanded Task Card to Checklist Spine */}
-                                <div className="w-7 h-[2px] shrink-0" style={{ background: lane.color }} />
+                                <div className="w-7 h-[2px] shrink-0" style={{ marginTop: CHECK_LINE, background: lane.color }} />
 
                                 {/* Two Branches: 진행 중 & 완료 */}
                                 <div className="flex flex-col shrink-0">
@@ -975,7 +1019,7 @@ export default function WbsTreeView({
                                       <div
                                         key={br.key}
                                         data-checklist-drop={br.key}
-                                        className="relative flex items-center pl-6 py-2 rounded-xl transition-all"
+                                        className="relative flex items-start pl-6 py-2 rounded-xl transition-all"
                                         style={{
                                           outline: isDropHover ? `2px dashed ${br.color}` : "2px dashed transparent",
                                           background: isDropHover ? `${br.color}12` : "transparent",
@@ -985,22 +1029,22 @@ export default function WbsTreeView({
                                         {!isFirstBr && (
                                           <div
                                             aria-hidden="true"
-                                            className="absolute left-0 top-0 h-1/2 w-[2px]"
-                                            style={{ background: lane.color }}
+                                            className="absolute left-0 top-0 w-[2px]"
+                                            style={{ height: CHECK_LINE + 2, background: lane.color }}
                                           />
                                         )}
                                         {!isLastBr && (
                                           <div
                                             aria-hidden="true"
-                                            className="absolute left-0 top-1/2 bottom-0 w-[2px]"
-                                            style={{ background: lane.color }}
+                                            className="absolute left-0 bottom-0 w-[2px]"
+                                            style={{ top: CHECK_LINE, background: lane.color }}
                                           />
                                         )}
                                         {/* Horizontal Stub */}
                                         <div
                                           aria-hidden="true"
-                                          className="absolute left-0 top-1/2 -translate-y-1/2 w-6 h-[2px]"
-                                          style={{ background: br.color }}
+                                          className="absolute left-0 w-6 h-[2px]"
+                                          style={{ top: CHECK_LINE, background: br.color }}
                                         />
 
                                         {/* Branch Stage Pill */}
@@ -1019,10 +1063,10 @@ export default function WbsTreeView({
                                         </div>
 
                                         {/* Connector to Checklist Items */}
-                                        <div className="w-5 h-[2px] shrink-0" style={{ background: br.color }} />
+                                        <div className="w-5 h-[2px] shrink-0" style={{ marginTop: CHECK_LINE - 8, background: br.color }} />
 
                                         {/* Checklist Item Cards */}
-                                        <div className="flex flex-col shrink-0">
+                                        <div className="flex flex-col shrink-0 -mt-1">
                                           {br.list.map((sub, subIdx) => {
                                             const isFirstSub = subIdx === 0;
                                             const isLastSub = subIdx === br.list.length - 1;
@@ -1034,21 +1078,21 @@ export default function WbsTreeView({
                                                 {!isOnlySub && !isFirstSub && (
                                                   <div
                                                     aria-hidden="true"
-                                                    className="absolute left-0 top-0 h-1/2 w-[2px]"
-                                                    style={{ background: br.color }}
+                                                    className="absolute left-0 top-0 w-[2px]"
+                                                    style={{ height: SUB_LINE + 2, background: br.color }}
                                                   />
                                                 )}
                                                 {!isOnlySub && !isLastSub && (
                                                   <div
                                                     aria-hidden="true"
-                                                    className="absolute left-0 top-1/2 bottom-0 w-[2px]"
-                                                    style={{ background: br.color }}
+                                                    className="absolute left-0 bottom-0 w-[2px]"
+                                                    style={{ top: SUB_LINE, background: br.color }}
                                                   />
                                                 )}
                                                 <div
                                                   aria-hidden="true"
-                                                  className="absolute left-0 top-1/2 -translate-y-1/2 w-4 h-[2px]"
-                                                  style={{ background: br.color }}
+                                                  className="absolute left-0 w-4 h-[2px]"
+                                                  style={{ top: SUB_LINE, background: br.color }}
                                                 />
                                                 <div
                                                   onPointerDown={(e) => {
@@ -1092,8 +1136,8 @@ export default function WbsTreeView({
                                             <div className="relative pl-4 py-1">
                                               <div
                                                 aria-hidden="true"
-                                                className="absolute left-0 top-1/2 -translate-y-1/2 w-4 h-[2px]"
-                                                style={{ background: `${br.color}55` }}
+                                                className="absolute left-0 w-4 h-[2px]"
+                                                style={{ top: SUB_LINE, background: `${br.color}55` }}
                                               />
                                               <div
                                                 className="px-2.5 py-1.5 border border-dashed text-[11px] text-center"
@@ -1202,7 +1246,7 @@ export default function WbsTreeView({
         }}
       >
         <div
-          className="inline-flex items-center pl-6 md:pl-10"
+          className="inline-flex items-start pl-6 md:pl-10"
           style={{
             paddingTop: `${canvasPaddingTop}px`,
             paddingRight: `${canvasPaddingRight}px`,
@@ -1210,7 +1254,7 @@ export default function WbsTreeView({
           }}
         >
           {/* Root Node (Left) + All Tasks Dropdown Directly Below Root */}
-          <div className="relative flex items-center shrink-0" style={{ zIndex: rootListOpen ? 45 : 20 }}>
+          <div className="relative flex items-start shrink-0" style={{ zIndex: rootListOpen ? 45 : 20 }}>
             <div className="relative">
               <button
                 type="button"
@@ -1386,10 +1430,10 @@ export default function WbsTreeView({
               )}
             </div>
 
-            {/* Horizontal Stem from Root (exact 50% center) */}
+            {/* Horizontal Stem from Root (첫 가지와 같은 높이) */}
             <div
               className="w-10 h-[2px] shrink-0"
-              style={{ background: selectedFilterMeta?.color ?? "rgba(69, 75, 110, 0.48)" }}
+              style={{ marginTop: NODE_LINE, background: selectedFilterMeta?.color ?? "rgba(69, 75, 110, 0.48)" }}
             />
           </div>
 
@@ -1424,27 +1468,28 @@ export default function WbsTreeView({
                       opacity: isDimmed && !isBranchDropTarget ? 0.55 : 1,
                     }}
                   >
-                    {/* Vertical Spine Segments (exact 50% center alignment) */}
+                    {/* Vertical Spine Segments */}
                     {!isOnly && !isFirst && (
                       <div
                         aria-hidden="true"
-                        className="absolute left-0 top-0 h-1/2 w-[2px]"
-                        style={{ background: "rgba(69, 75, 110, 0.48)" }}
+                        className="absolute left-0 top-0 w-[2px]"
+                        style={{ height: NODE_LINE + 2, background: "rgba(69, 75, 110, 0.48)" }}
                       />
                     )}
                     {!isOnly && !isLast && (
                       <div
                         aria-hidden="true"
-                        className="absolute left-0 top-1/2 bottom-0 w-[2px]"
-                        style={{ background: "rgba(69, 75, 110, 0.48)" }}
+                        className="absolute left-0 bottom-0 w-[2px]"
+                        style={{ top: NODE_LINE, background: "rgba(69, 75, 110, 0.48)" }}
                       />
                     )}
 
-                    {/* Horizontal Elbow Stub to Branch Node (exact 50% center) */}
+                    {/* Horizontal Elbow Stub to Branch Node */}
                     <div
                       aria-hidden="true"
-                      className="absolute left-0 top-1/2 -translate-y-1/2 h-[2px] w-8"
+                      className="absolute left-0 h-[2px] w-8"
                       style={{
+                        top: NODE_LINE,
                         background: isSelected ? group.color : "rgba(69, 75, 110, 0.48)",
                       }}
                     />
@@ -1713,12 +1758,12 @@ export default function WbsTreeView({
                         <>
                           <div
                             aria-hidden="true"
-                            className="absolute left-full top-1/2 -translate-y-1/2 w-9 h-[2px] z-30"
-                            style={{ background: group.color }}
+                            className="absolute left-full w-9 h-[2px] z-30"
+                            style={{ top: NODE_LINE - 8, background: group.color }}
                           />
                           <div
-                            className="absolute left-[calc(100%+36px)] top-1/2 -translate-y-1/2 z-40"
-                            style={{ animation: "fadeSlideIn 0.16s ease-out" }}
+                            className="absolute left-[calc(100%+36px)] z-40"
+                            style={{ top: -8, animation: "fadeSlideIn 0.16s ease-out" }}
                           >
                             {renderStaggeredLanes(selectedLanes, group.color)}
                           </div>

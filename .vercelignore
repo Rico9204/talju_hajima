@@ -1,0 +1,6 @@
+# Vercel CLI는 .gitignore를 따르지 않는다. 서버 비밀값(.env)·업로드 파일·DB 백업이 올라가지 않게 제외한다.
+# 앞의 / 는 최상위의 server 폴더만 뜻한다(src/server 는 빌드에 필요하므로 남긴다).
+/server
+.env
+.env.*
+*.dump
